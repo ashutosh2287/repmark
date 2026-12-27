@@ -4,13 +4,18 @@ import AnimatedSelect from "@/components/AnimatedSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
-import { dateSchema, exerciseCatalog, localDate, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
+import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
+import { exerciseCatalog, exerciseCategories, exerciseNameKey } from "@/lib/exercise-catalog";
 import { emptyLog, workoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
 
-const blankSet = (): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false});
+const blankSet = (side?: WorkoutSet["side"]): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {})});
 const formatDate = (date: string) => new Date(date+"T12:00:00").toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
 const numeric = (value: string) => value === "" ? null : Number(value);
-const exerciseKey = (exercise: WorkoutExercise) => exercise.mode + ":" + exercise.name.toLowerCase();
+const exerciseKey = (exercise: Pick<WorkoutExercise,"mode"|"name"|"perSide">) => JSON.stringify([exercise.mode, !!exercise.perSide, exercise.name.toLowerCase()]);
+const sideLabel = (side: WorkoutSet["side"]) => side === "left" ? "Left" : side === "right" ? "Right" : "";
+function setLabel(exercise:WorkoutExercise, set:WorkoutSet, index:number) {
+  return set.side ? `${sideLabel(set.side)} · Set ${exercise.sets.slice(0,index+1).filter(row=>row.side===set.side).length}` : `Set ${index+1}`;
+}
 
 export default function WorkoutsPage() {
   const session = useSession();
@@ -35,6 +40,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [metric,setMetric] = useState("");
   const [exerciseName,setExerciseName] = useState("");
   const [mode,setMode] = useState<WorkoutExercise["mode"]>("weighted");
+  const [category,setCategory] = useState("all");
+  const [perSide,setPerSide] = useState(false);
   const [unit,setUnit] = useState<"kg"|"lb">("kg");
   const [clock,setClock] = useState(Date.now);
   const [restLength,setRestLength] = useState(90);
@@ -154,9 +161,15 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   function changeSet(exId:string,id:string,patch:Partial<WorkoutSet>) {
     changeExercise(exId,ex=>({...ex,sets:ex.sets.map(set=>set.id===id ? {...set,...patch} : set)}));
   }
+  function addSets(exercise:WorkoutExercise, sides:WorkoutSet["side"][]) {
+    changeExercise(exercise.id, ex=>({...ex,sets:[...ex.sets,...sides.slice(0,Math.max(0,50-ex.sets.length)).map(side=>{
+      const previous=ex.sets.findLast(set=>set.side===side);
+      return previous ? {...previous,id:crypto.randomUUID(),done:false} : blankSet(side);
+    })]}));
+  }
   function toggleSet(exercise:WorkoutExercise,set:WorkoutSet) {
-    if (!set.done && (exercise.mode==="timed" ? !set.seconds : !set.reps)) {
-      setMessage(exercise.mode==="timed" ? "Enter seconds before marking this set done." : "Enter reps before marking this set done.");
+    if (!set.done && (tracksTime(exercise.mode) ? !set.seconds : !set.reps)) {
+      setMessage(tracksTime(exercise.mode) ? "Enter seconds before marking this set done." : "Enter reps before marking this set done.");
       return;
     }
     setMessage("");
@@ -197,28 +210,45 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     } catch { setMessage("Could not persist the deletion on this device."); }
   }
   const rest = Math.max(0,Math.ceil(((draft?.restUntil ?? 0)-clock)/1000));
-  const options = new Map(sessions.flatMap(row=>row.workout.exercises.map(ex=>[exerciseKey(ex),ex.name] as const)));
-  const chosen = metric || options.keys().next().value || "";
+  const options = new Map(sessions.flatMap(row=>row.workout.exercises.flatMap(ex=>{
+    const key=exerciseKey(ex);
+    const sides=ex.perSide ? [...new Set(ex.sets.map(set=>set.side))] : [undefined];
+    return sides.map(side=>[JSON.stringify([key,side]),{key,side,mode:ex.mode,label:`${ex.name}${side?" · "+sideLabel(side):""}`} ] as const);
+  })));
+  const chosen = options.has(metric) ? metric : options.keys().next().value || "";
+  const selectedMetric = options.get(chosen);
   const range = sessions.filter(({workout})=>(!from || workout.date>=from) && (!to || workout.date<=to));
   const trend = range.flatMap(({workout})=>{
-    const sets=workout.exercises.filter(ex=>exerciseKey(ex)===chosen).flatMap(ex=>ex.sets);
+    const sets=workout.exercises.filter(ex=>exerciseKey(ex)===selectedMetric?.key).flatMap(ex=>ex.sets.filter(set=>set.side===selectedMetric?.side));
     if(!sets.length) return [];
-    const total=sets.reduce((sum,set)=>sum+(chosen.startsWith("timed:")?set.seconds??0:set.reps??0),0);
-    const volume=sets.some(set=>set.loadKg!==null)
+    const total=sets.reduce((sum,set)=>sum+(tracksTime(selectedMetric.mode)?set.seconds??0:set.reps??0),0);
+    const volume=selectedMetric.mode==="weighted" && sets.some(set=>set.loadKg!==null)
       ? sets.reduce((sum,set)=>sum+(set.loadKg??0)*(set.reps??0),0) : null;
-    return [{workout,total,volume,setCount:sets.length}];
+    const loads=sets.flatMap(set=>set.loadKg===null?[]:[set.loadKg]);
+    const maxLoad=loads.length?Math.max(...loads):null;
+    return [{workout,total,volume,maxLoad,setCount:sets.length}];
   });
   const peak = Math.max(1,...trend.map(point=>point.total));
-  const recent = sessions.flatMap(row=>row.workout.exercises).find(ex=>draft && exerciseKey(ex) === mode+":"+exerciseName.trim().toLowerCase());
+  const catalogMatch=exerciseCatalog.find(ex=>exerciseNameKey(ex.name)===exerciseNameKey(exerciseName));
+  const canonicalName=catalogMatch?.name ?? exerciseName.trim();
+  const recent = sessions.flatMap(row=>row.workout.exercises).find(ex=>draft && exerciseKey(ex) === exerciseKey({mode,name:canonicalName,perSide}));
+  const catalogOptions=exerciseCatalog.filter(ex=>category==="all" || ex.category===category);
+
+  function chooseExerciseName(name:string) {
+    setExerciseName(name);
+    const match=exerciseCatalog.find(ex=>exerciseNameKey(ex.name)===exerciseNameKey(name));
+    if(match){setMode(match.mode);setPerSide(match.perSide);}
+  }
 
   function addExercise(copyLast=false) {
-    const name=exerciseName.trim();
+    const name=canonicalName;
     if (!name) return;
     edit(workout=>({...workout,exercises:[...workout.exercises,{
-      id:crypto.randomUUID(),name,mode,
-      sets:copyLast && recent ? recent.sets.map(set=>({...set,id:crypto.randomUUID(),done:false})) : [blankSet()],
+      id:crypto.randomUUID(),name,mode,...(perSide ? {perSide:true} : {}),
+      sets:copyLast && recent ? recent.sets.map(set=>({...set,id:crypto.randomUUID(),done:false})) : perSide ? [blankSet("left"),blankSet("right")] : [blankSet()],
     }]}));
     setExerciseName("");
+    setPerSide(false);
   }
 
   return <div className="space-y-5">
@@ -257,20 +287,26 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           {draft.workout.exercises.map(ex=> <motion.div key={ex.id} className="rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
             <div className="flex gap-2 items-center justify-between"><h3 className="font-semibold">{ex.name}</h3>
               <button className="gym-secondary" onClick={()=>edit(w=>({...w,exercises:w.exercises.filter(item=>item.id!==ex.id)}))}>Remove exercise</button></div>
+            {ex.perSide && <p className="text-xs text-zinc-400">Left and right are logged independently.</p>}
             {ex.sets.map((set,index)=> <div key={set.id} className="flex flex-wrap items-end gap-2 rounded-lg bg-zinc-900 p-2">
-              <span className="py-2 text-sm">Set {index+1}</span>
-              {ex.mode==="timed" ? <label className="gym-field flex-1 min-w-20">Seconds<input type="number" min="1" step="1" value={set.seconds??""} onChange={e=>changeSet(ex.id,set.id,{seconds:numeric(e.target.value)})}/></label>
+              <span className={`py-2 text-sm ${set.side?"basis-full font-semibold text-orange-300":""}`}>{setLabel(ex,set,index)}</span>
+              {tracksTime(ex.mode) ? <label className="gym-field flex-1 min-w-20">Seconds<input type="number" min="1" step="1" value={set.seconds??""} onChange={e=>changeSet(ex.id,set.id,{seconds:numeric(e.target.value)})}/></label>
                 : <label className="gym-field flex-1 min-w-16">Reps<input type="number" min="1" step="1" value={set.reps??""} onChange={e=>changeSet(ex.id,set.id,{reps:numeric(e.target.value)})}/></label>}
-              {ex.mode==="weighted" && <label className="gym-field flex-1 min-w-20">Weight ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
+              {tracksWeight(ex.mode) && <label className="gym-field flex-1 min-w-20">{ex.name.toLowerCase().startsWith("weighted ")?"Added weight":"Weight"} ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
               {draft.workout.kind==="session" && <button className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":"Mark done"}</button>}
-              <button className="gym-secondary" aria-label={`Remove set ${index+1} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id)}))}>×</button>
+              <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id)}))}>×</button>
             </div>)}
-            <button className="gym-secondary" onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:[...prev.sets,{...prev.sets.at(-1),id:crypto.randomUUID(),reps:prev.sets.at(-1)?.reps??null,loadKg:prev.sets.at(-1)?.loadKg??null,seconds:prev.sets.at(-1)?.seconds??null,done:false}]}))}>Add set</button>
+            <div className="flex flex-wrap gap-2">
+              <button className="gym-secondary" disabled={ex.sets.length>=(ex.perSide?49:50)} onClick={()=>addSets(ex,ex.perSide?["left","right"]:[undefined])}>{ex.perSide?"Add both sides":"Add set"}</button>
+              {ex.perSide && <><button className="gym-secondary" disabled={ex.sets.length>=50} onClick={()=>addSets(ex,["left"])}>+ Left</button><button className="gym-secondary" disabled={ex.sets.length>=50} onClick={()=>addSets(ex,["right"])}>+ Right</button></>}
+            </div>
           </motion.div>)}
         </AnimatePresence>
         <div className="grid sm:grid-cols-2 gap-3">
-          <div className="gym-field"><label htmlFor="workout-exercise-name">Exercise name</label><AnimatedSelect editable id="workout-exercise-name" label="Exercise name" maxLength={100} value={exerciseName} onValueChange={name=>{setExerciseName(name);const match=exerciseCatalog.find(([exercise])=>exercise===name);if(match)setMode(match[1]);}}>{exerciseCatalog.map(([name])=><option key={name} value={name}>{name}</option>)}</AnimatedSelect></div>
-          <label className="gym-field">Tracking type<AnimatedSelect label="Tracking type" value={mode} onValueChange={selectedValue =>setMode(selectedValue as typeof mode)}><option value="weighted">Weight and reps</option><option value="bodyweight">Bodyweight reps</option><option value="timed">Time</option></AnimatedSelect></label>
+          <label className="gym-field">Muscle group<AnimatedSelect label="Muscle group" value={category} onValueChange={setCategory}><option value="all">All exercises ({exerciseCatalog.length})</option>{exerciseCategories.map(group=><option key={group} value={group}>{group}</option>)}</AnimatedSelect></label>
+          <div className="gym-field"><label htmlFor="workout-exercise-name">Exercise name</label><AnimatedSelect editable id="workout-exercise-name" label="Exercise name" maxLength={100} value={exerciseName} onValueChange={chooseExerciseName}>{catalogOptions.map(({name})=><option key={name} value={name}>{name}</option>)}</AnimatedSelect></div>
+          <label className="gym-field">Tracking type<AnimatedSelect label="Tracking type" value={mode} onValueChange={selectedValue =>setMode(selectedValue as typeof mode)}><option value="weighted">Weight and reps</option><option value="bodyweight">Bodyweight reps</option><option value="timed">Time</option><option value="weighted_timed">Weight and duration</option></AnimatedSelect></label>
+          <label className="gym-field">Side tracking<AnimatedSelect label="Side tracking" value={perSide?"separate":"together"} onValueChange={value=>setPerSide(value==="separate")}><option value="together">Both together</option><option value="separate">Left and right separately</option></AnimatedSelect></label>
         </div>
         <div className="flex flex-wrap gap-2"><button className="gym-secondary" disabled={!exerciseName.trim()} onClick={()=>addExercise()}>Add exercise</button>
           {recent && <button className="gym-secondary" onClick={()=>addExercise(true)}>Copy previous sets</button>}
@@ -298,15 +334,15 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         {tab==="Routines" && <button className="gym-primary" onClick={()=>begin("routine")}>Create routine</button>}
         {tab==="Progress" ? <section className="gym-card space-y-3"><h2>Exercise progress</h2><p className="text-sm text-zinc-400">Last 7 days · {sessions.filter(({workout})=>{const since=new Date();since.setDate(since.getDate()-6);return workout.date>=localDate(since)&&workout.date<=localDate();}).length} sessions</p>
           {options.size ? <><label className="gym-field">Exercise<AnimatedSelect label="Exercise" value={chosen} onValueChange={selectedValue =>setMetric(selectedValue)}>
-            {[...options].map(([key,name])=><option key={key} value={key}>{name} · {key.split(":")[0]}</option>)}</AnimatedSelect></label>
+            {[...options].map(([key,option])=><option key={key} value={key}>{option.label} · {option.mode==="weighted_timed"?"weight and time":option.mode}</option>)}</AnimatedSelect></label>
             {!trend.length && <p>No results in this date range.</p>}
             {trend.length>0 && <div className="space-y-1" aria-hidden="true">{trend.slice(0,10).reverse().map(({workout,total})=>
               <div key={workout.id} className="grid grid-cols-[5rem_1fr_3rem] items-center gap-2 text-xs">
                 <span>{formatDate(workout.date)}</span><div className="h-2 rounded bg-zinc-800"><div className="h-full rounded bg-orange-500" style={{width:(total/peak*100)+"%"}}/></div><span>{total}</span>
               </div>)}</div>}
-            <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Date</th><th>Sets</th><th>{chosen.startsWith("timed:")?"Seconds":"Reps"}</th><th>Known-load volume (kg)</th></tr></thead><tbody>
-              {trend.map(({workout,total,volume,setCount})=><tr className="border-t border-zinc-700" key={workout.id}>
-                <td>{formatDate(workout.date)}</td><td>{setCount}</td><td>{total}</td><td>{volume?.toFixed(1)??"—"}</td></tr>)}
+            <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Date</th><th>Sets</th><th>{tracksTime(selectedMetric.mode)?"Seconds":"Reps"}</th><th>{selectedMetric.mode==="weighted_timed"?"Max load (kg)":"Known-load volume (kg)"}</th></tr></thead><tbody>
+              {trend.map(({workout,total,volume,maxLoad,setCount})=><tr className="border-t border-zinc-700" key={workout.id}>
+                <td>{formatDate(workout.date)}</td><td>{setCount}</td><td>{total}</td><td>{(selectedMetric.mode==="weighted_timed"?maxLoad:volume)?.toFixed(1)??"—"}</td></tr>)}
             </tbody></table></div></> : <p>Finish a workout to see exercise progress here.</p>}
         </section> : <div className="space-y-3">
           {(tab==="Routines" ? records.filter(row=>row.workout.kind==="routine") :
@@ -317,8 +353,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             <p className="text-sm text-zinc-400">{row.workout.kind==="session" && `${formatDate(row.workout.date)} · ${row.workout.minutes} min · `}
               {row.workout.exercises.reduce((total,ex)=>total+ex.sets.length,0)} sets{row.pending ? " · Pending sync" : ""}</p>
             <details><summary>Exercises</summary><ul className="mt-2 list-inside list-disc">
-              {row.workout.exercises.map(ex=><li key={ex.id}>{ex.name} · {ex.sets.map(set=>ex.mode==="timed" ? set.seconds+" s" :
-                set.reps+" reps"+(set.loadKg===null?"":` at ${Number(set.loadKg.toFixed(2))} kg`)).join(", ")}</li>)}
+              {row.workout.exercises.map(ex=><li key={ex.id}>{ex.name} · {ex.sets.map(set=>(set.side?sideLabel(set.side)+": ":"")+(tracksTime(ex.mode) ? set.seconds+" s" : set.reps+" reps")+(tracksWeight(ex.mode)&&set.loadKg!==null?` at ${Number(set.loadKg.toFixed(2))} kg`:"")).join(", ")}</li>)}
             </ul>{row.workout.notes && <p className="mt-2 whitespace-pre-wrap">{row.workout.notes}</p>}</details>
             <div className="flex flex-wrap gap-2"><button className="gym-secondary" onClick={()=>begin("session",row)}>{row.workout.kind==="routine"?"Start routine":"Repeat workout"}</button>
               <button className="gym-secondary" disabled={busy} onClick={()=>begin(row.workout.kind,row,true)}>Edit</button>

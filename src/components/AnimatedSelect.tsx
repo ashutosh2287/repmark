@@ -12,6 +12,12 @@ function optionText(label: ReactNode): string {
   return Children.toArray(label).map(child => typeof child === "string" || typeof child === "number" ? String(child) : "").join("");
 }
 
+function matchesSearch(label: ReactNode, query: string): boolean {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const compact = optionText(label).toLowerCase().replace(/[^a-z0-9]/g, "");
+  return words.every(word => compact.includes(word.replace(/[^a-z0-9]/g, "").replace(/s$/, "")));
+}
+
 export default function AnimatedSelect({ value, onValueChange, children, disabled = false, className = "", editable = false, id, label, maxLength }: {
   value: string | number;
   onValueChange: (value: string) => void;
@@ -37,7 +43,7 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
     return [{ value: String(child.props.value ?? optionText(child.props.children)), label: child.props.children, disabled: !!child.props.disabled }];
   });
   const selected = options.find(option => option.value === String(value));
-  const visible = editable && filter ? options.filter(option => optionText(option.label).toLowerCase().includes(String(value).trim().toLowerCase())) : options;
+  const visible = editable && filter ? options.filter(option => matchesSearch(option.label, String(value))) : options;
   const expanded = open && !disabled;
 
   function close() {
