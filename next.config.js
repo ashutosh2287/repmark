@@ -22,4 +22,7 @@ const withPWA = require("next-pwa")({
 module.exports = withPWA({
   distDir: process.env.REPMARK_BUILD_DIR || ".next",
   outputFileTracingRoot: path.join(__dirname),
+  async redirects() {
+    return [{ source: "/", destination: "/signin", permanent: false }];
+  },
 });
