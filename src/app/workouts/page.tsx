@@ -1,5 +1,6 @@
 "use client";
 
+import AnimatedSelect from "@/components/AnimatedSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
@@ -247,7 +248,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             <label className="gym-field">Workout duration (minutes)<input type="number" min="0" max="1440" value={draft.workout.minutes} onChange={e=>edit(w=>({...w,minutes:Number(e.target.value)}))}/></label>
             <label className="gym-field">Rest after a set (seconds)<input type="number" min="0" max="600" value={restLength} onChange={e=>setRestLength(Math.max(0,Math.min(600,Number(e.target.value))))}/></label>
           </>}
-          <label className="gym-field">Weight unit<select value={unit} onChange={e=>setUnit(e.target.value as typeof unit)}><option value="kg">kg</option><option value="lb">lb</option></select></label>
+          <label className="gym-field">Weight unit<AnimatedSelect label="Weight unit" value={unit} onValueChange={selectedValue =>setUnit(selectedValue as typeof unit)}><option value="kg">kg</option><option value="lb">lb</option></AnimatedSelect></label>
         </div>
         <label className="gym-field">Notes<textarea maxLength={2000} value={draft.workout.notes} onChange={e=>edit(w=>({...w,notes:e.target.value}))}/></label>
         {rest>0 && <div className="flex items-center gap-3 text-orange-300"><span aria-label="Rest timer">{Math.floor(rest/60)}:{String(rest%60).padStart(2,"0")} rest</span>
@@ -268,9 +269,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           </motion.div>)}
         </AnimatePresence>
         <div className="grid sm:grid-cols-2 gap-3">
-          <label className="gym-field">Exercise name<input maxLength={100} list="workout-exercises" value={exerciseName} onChange={e=>{setExerciseName(e.target.value);const match=exerciseCatalog.find(([name])=>name===e.target.value);if(match)setMode(match[1]);}}/></label>
-          <datalist id="workout-exercises">{exerciseCatalog.map(([name])=><option key={name} value={name}/>)}</datalist>
-          <label className="gym-field">Tracking type<select value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="weighted">Weight and reps</option><option value="bodyweight">Bodyweight reps</option><option value="timed">Time</option></select></label>
+          <div className="gym-field"><label htmlFor="workout-exercise-name">Exercise name</label><AnimatedSelect editable id="workout-exercise-name" label="Exercise name" maxLength={100} value={exerciseName} onValueChange={name=>{setExerciseName(name);const match=exerciseCatalog.find(([exercise])=>exercise===name);if(match)setMode(match[1]);}}>{exerciseCatalog.map(([name])=><option key={name} value={name}>{name}</option>)}</AnimatedSelect></div>
+          <label className="gym-field">Tracking type<AnimatedSelect label="Tracking type" value={mode} onValueChange={selectedValue =>setMode(selectedValue as typeof mode)}><option value="weighted">Weight and reps</option><option value="bodyweight">Bodyweight reps</option><option value="timed">Time</option></AnimatedSelect></label>
         </div>
         <div className="flex flex-wrap gap-2"><button className="gym-secondary" disabled={!exerciseName.trim()} onClick={()=>addExercise()}>Add exercise</button>
           {recent && <button className="gym-secondary" onClick={()=>addExercise(true)}>Copy previous sets</button>}
@@ -297,8 +297,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </div>}
         {tab==="Routines" && <button className="gym-primary" onClick={()=>begin("routine")}>Create routine</button>}
         {tab==="Progress" ? <section className="gym-card space-y-3"><h2>Exercise progress</h2><p className="text-sm text-zinc-400">Last 7 days · {sessions.filter(({workout})=>{const since=new Date();since.setDate(since.getDate()-6);return workout.date>=localDate(since)&&workout.date<=localDate();}).length} sessions</p>
-          {options.size ? <><label className="gym-field">Exercise<select value={chosen} onChange={e=>setMetric(e.target.value)}>
-            {[...options].map(([key,name])=><option key={key} value={key}>{name} · {key.split(":")[0]}</option>)}</select></label>
+          {options.size ? <><label className="gym-field">Exercise<AnimatedSelect label="Exercise" value={chosen} onValueChange={selectedValue =>setMetric(selectedValue)}>
+            {[...options].map(([key,name])=><option key={key} value={key}>{name} · {key.split(":")[0]}</option>)}</AnimatedSelect></label>
             {!trend.length && <p>No results in this date range.</p>}
             {trend.length>0 && <div className="space-y-1" aria-hidden="true">{trend.slice(0,10).reverse().map(({workout,total})=>
               <div key={workout.id} className="grid grid-cols-[5rem_1fr_3rem] items-center gap-2 text-xs">

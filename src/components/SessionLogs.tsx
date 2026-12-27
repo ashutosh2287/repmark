@@ -1,4 +1,5 @@
 "use client";
+import AnimatedSelect from "@/components/AnimatedSelect";
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
 import { mifflin, type MacroInput } from "@/lib/nutrition";
@@ -238,30 +239,30 @@ export default function NutritionPage() {
           {/* Target first */}
           <label className="flex flex-col gap-1 col-span-2">
             <span className="text-xs text-white/60">Target</span>
-            <select
+            <AnimatedSelect label="Target"
               className="bg-gray-900 p-2 rounded"
               value={form.target}
-              onChange={(e) => setForm((f) => ({ ...f, target: e.target.value }))}
+              onValueChange={selectedValue => setForm((f) => ({ ...f, target: selectedValue }))}
             >
               <option value="fat_loss">Lose Fat</option>
               <option value="muscle_gain">Build Muscle</option>
               <option value="strength">Get Stronger</option>
               <option value="general_fitness">General Fitness</option>
-            </select>
+            </AnimatedSelect>
           </label>
 
           {/* Sex */}
           <label className="flex flex-col gap-1">
             <span className="text-xs text-white/60">Sex</span>
-            <select
+            <AnimatedSelect label="Sex"
               className="bg-gray-900 p-2 rounded"
               value={form.sex}
-              onChange={(e) => setForm((f) => ({ ...f, sex: e.target.value }))}
+              onValueChange={selectedValue => setForm((f) => ({ ...f, sex: selectedValue }))}
             >
               <option>male</option>
               <option>female</option>
               <option>other</option>
-            </select>
+            </AnimatedSelect>
           </label>
 
           {/* Age */}
@@ -278,15 +279,15 @@ export default function NutritionPage() {
           {/* Height unit */}
           <label className="flex flex-col gap-1">
             <span className="text-xs text-white/60">Height Unit</span>
-            <select
+            <AnimatedSelect label="Height Unit"
               className="bg-gray-900 p-2 rounded"
               value={units.height}
-              onChange={(e) => setUnits((u) => ({ ...u, height: e.target.value as Units["height"] }))}
+              onValueChange={selectedValue => setUnits((u) => ({ ...u, height: selectedValue as Units["height"] }))}
             >
               <option value="cm">cm</option>
               <option value="m">m</option>
               <option value="ft_in">ft + in</option>
-            </select>
+            </AnimatedSelect>
           </label>
 
           {/* Height inputs */}
@@ -339,14 +340,14 @@ export default function NutritionPage() {
           {/* Weight unit */}
           <label className="flex flex-col gap-1">
             <span className="text-xs text-white/60">Weight Unit</span>
-            <select
+            <AnimatedSelect label="Weight Unit"
               className="bg-gray-900 p-2 rounded"
               value={units.weight}
-              onChange={(e) => setUnits((u) => ({ ...u, weight: e.target.value as Units["weight"] }))}
+              onValueChange={selectedValue => setUnits((u) => ({ ...u, weight: selectedValue as Units["weight"] }))}
             >
               <option value="kg">kg</option>
               <option value="lb">lbs</option>
-            </select>
+            </AnimatedSelect>
           </label>
 
           {/* Weight */}
@@ -375,17 +376,17 @@ export default function NutritionPage() {
           {/* Activity */}
           <label className="flex flex-col gap-1 col-span-2">
             <span className="text-xs text-white/60">Activity</span>
-            <select
+            <AnimatedSelect label="Activity"
               className="bg-gray-900 p-2 rounded"
               value={form.activity}
-              onChange={(e) => setForm((f) => ({ ...f, activity: e.target.value }))}
+              onValueChange={selectedValue => setForm((f) => ({ ...f, activity: selectedValue }))}
             >
               <option>sedentary</option>
               <option>light</option>
               <option>moderate</option>
               <option>active</option>
               <option>athlete</option>
-            </select>
+            </AnimatedSelect>
           </label>
 
           <button className="col-span-2 bg-white text-black py-2 rounded mt-2">Calculate</button>
@@ -411,15 +412,15 @@ export default function NutritionPage() {
               </label>
               <label className="flex items-center gap-2 text-sm">
                 Meals:
-                <select
+                <AnimatedSelect label="Meals"
                   className="bg-black/40 p-1 rounded"
                   value={meals}
-                  onChange={(e) => setMeals(Number(e.target.value))}
+                  onValueChange={selectedValue => setMeals(Number(selectedValue))}
                 >
                   <option>2</option>
                   <option>3</option>
                   <option>4</option>
-                </select>
+                </AnimatedSelect>
               </label>
               <button
                 onClick={() => setMealPlan(planMeals(out.targetCal, { vegOnly, maxMeals: meals, targets: out }))}

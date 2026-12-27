@@ -381,17 +381,28 @@ input:focus, textarea:focus, select:focus {
     .gym-meal-card:hover { translate: 0 -2px; box-shadow: 0 5px 15px #00000033; }
     .gym-chat-suggestion:hover { translate: 3px 0; }
   }
-  @supports (appearance: base-select) {
-    @media (hover: hover) and (pointer: fine) {
-      .gym-field select, .gym-field select::picker(select) { appearance: base-select; }
-      .gym-field select::picker(select) { background: #191b1f; border: 1px solid #3c3d43; border-radius: 9px; padding: 5px; color: #f5f5f6; box-shadow: 0 10px 30px #0008; }
-      .gym-field select::picker(select):popover-open { animation: gym-card-in 210ms var(--motion-ease); }
-      .gym-field select::picker-icon { transition: transform 220ms var(--motion-ease); color: #fb923c; }
-      .gym-field select:open::picker-icon { transform: rotate(180deg); }
-      .gym-field option { padding: 10px 12px; border-radius: 6px; }
-      .gym-field option:checked, .gym-field option:hover { background: #30241c; color: #fb923c; }
-    }
+  .gym-select { display: flex; position: relative; align-items: stretch; width: 100%; min-width: 0; padding: 0; }
+  .gym-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; min-height: 44px; padding: 11px 12px; border: 1px solid #383a42; border-radius: 8px; background: #111215; color: #f5f5f6; text-align: left; font-size: 14px; }
+  .gym-select-value { min-width: 0; overflow-wrap: anywhere; }
+  .gym-select-trigger:disabled, .gym-select-arrow:disabled { opacity: .5; cursor: not-allowed; }
+  .gym-select[data-open="true"] .gym-select-trigger, .gym-select[data-open="true"] input { border-color: #f97316; box-shadow: 0 0 0 3px #f9731625; }
+  .gym-select-chevron { width: 18px; height: 18px; flex: 0 0 18px; color: #fb923c; transition: transform 180ms cubic-bezier(.22,1,.36,1); }
+  .gym-select[data-open="true"] .gym-select-chevron { transform: rotate(180deg); }
+  .gym-field .gym-select-editable input { padding-right: 52px; min-height: 44px; font-size: 16px; }
+  .gym-select-arrow { position: absolute; inset: 0 0 0 auto; display: grid; place-items: center; width: 44px; border-radius: 0 8px 8px 0; border-left: 1px solid #383a42; background: #202125; }
+  .gym-select-arrow:focus-visible, .gym-select-trigger:focus-visible { outline: 2px solid #fb923c; outline-offset: 2px; }
+  .gym-select-menu { position: fixed; z-index: 100; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 5px; background: #191b1f; border: 1px solid #41434b; border-radius: 10px; color: #f5f5f6; box-shadow: 0 14px 36px #0009; font-family: Inter, "Segoe UI", sans-serif; font-size: 14px; }
+  .gym-select-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 10px 12px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; transition: background-color 120ms ease, color 120ms ease; }
+  .gym-select-option[aria-selected="true"], .gym-select-option[data-active="true"] { background: #30241c; color: #fb923c; }
+  .gym-select-option[data-active="true"] { outline: 1px solid #f97316; outline-offset: -1px; }
+  .gym-select-option[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+  .gym-select-check { flex-shrink: 0; font-weight: 700; color: #fb923c; }
+  .gym-select-empty { padding: 12px; color: #a1a1aa; }
+  @media (hover: hover) and (pointer: fine) {
+    .gym-select-option:not([aria-disabled="true"]):hover { background: #30241c; color: #fb923c; }
+    .gym-select-trigger:not(:disabled):hover, .gym-select-arrow:not(:disabled):hover { border-color: #f97316; }
   }
+  @media (prefers-reduced-motion: reduce) { .gym-select-menu *, .gym-select-chevron { transition: none !important; } }
   @media (prefers-reduced-motion: reduce) {
     .gym-app, .gym-app *, .gym-app *::before, .gym-app *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0ms !important; }
     .gym-app :hover, .gym-app :active { scale: 1; translate: 0; }
