@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title desc">
+  <title id="title">Repmark check monogram</title>
+  <desc id="desc">An R that finishes in an orange check mark.</desc>
+  <rect width="128" height="128" rx="28" fill="#15171B"/>
+  <g fill="none" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M34 96V31h25c14 0 22 8 22 18s-8 18-22 18H34" stroke="#F5F2EB"/>
+    <path d="m57 67 20 29 32-38" stroke="#FF883D"/>
+  </g>
+</svg>

@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "model_id": "nutrition",
+  "name": "AI Nutrition",
+  "architecture": "Linear regression baseline, LightGBM and XGBoost",
+  "baseline": "src/lib/nutrition.ts and src/lib/recipes.ts",
+  "seed": 42,
+  "python_version": "3.12",
+  "device": "cpu",
+  "feature_enabled": false,
+  "dataset_version": null,
+  "model_version": null,
+  "split_unit": "participant and chronology",
+  "prediction_target": [
+    "next_week_weight_change_kg",
+    "stable_weight_intake_kcal_per_day"
+  ],
+  "dataset_prerequisites": [
+    "Consented adult longitudinal measured weight, actual intake and activity records",
+    "Participant-separated chronological splits",
+    "Stable-weight records for maintenance intake proxy"
+  ],
+  "sources": [
+    {
+      "name": "USDA FoodData Central",
+      "license": "CC0-1.0",
+      "url": "https://fdc.nal.usda.gov/api-guide/",
+      "status": "existing food reference only"
+    },
+    {
+      "name": "LightGBM",
+      "license": "MIT",
+      "url": "https://github.com/lightgbm-org/LightGBM/blob/main/LICENSE",
+      "status": "candidate"
+    },
+    {
+      "name": "XGBoost",
+      "license": "Apache-2.0",
+      "url": "https://github.com/dmlc/xgboost/blob/master/LICENSE",
+      "status": "candidate"
+    }
+  ],
+  "evaluation_metrics": [
+    "mae",
+    "rmse",
+    "error_by_user_group"
+  ],
+  "approved_thresholds": {
+    "min_relative_improvement": 0.1,
+    "metrics": [
+      "mae",
+      "rmse"
+    ],
+    "both_targets": true,
+    "held_out_participants": true,
+    "minimum_data_requirements_approved": true,
+    "evaluation_requires_adequate_real_data": true,
+    "integration_requires_adequate_real_data": true,
+    "threshold_revision_requires_user_approval": true
+  },
+  "target_approval": "User approved both targets during Phase 2",
+  "eligibility": "Adults only; excluded from personalized training unless eligible; pregnancy, eating-disorder history and relevant medical conditions require professional review before any personalized prescription.",
+  "proposed_thresholds": {
+    "min_relative_improvement": 0.1,
+    "metrics": [
+      "mae",
+      "rmse"
+    ],
+    "both_targets": true,
+    "held_out_participants": true
+  },
+  "threshold_status": "provisional_user_approved_2026-12-25",
+  "proposed_minimum_data": {
+    "participants": 100,
+    "consecutive_weeks_per_participant": 8,
+    "minimum_distinct_validation_and_test_participants_per_target": 15,
+    "minimum_validation_and_test_windows_per_target": 30,
+    "status": "approved"
+  },
+  "approved_minimum_data": {
+    "participants": 100,
+    "consecutive_weeks_per_participant": 8,
+    "minimum_distinct_validation_and_test_participants_per_target": 15,
+    "minimum_validation_and_test_windows_per_target": 30,
+    "status": "user_approved_2026-12-25"
+  }
+}

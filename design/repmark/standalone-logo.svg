@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title desc">
+  <title id="title">Repmark barbell R logo</title>
+  <desc id="desc">A bone-white R with a horizontal orange dumbbell through its bowl, on a charcoal field.</desc>
+  <rect width="128" height="128" rx="26" fill="#15171B"/>
+  <path d="M39 98V30h25c13 0 21 8 21 19s-8 18-21 18H39m23 0 24 31"
+        fill="none" stroke="#F5F2EB" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 67h69" stroke="#FF883D" stroke-width="5" stroke-linecap="round"/>
+  <g fill="#FF883D">
+    <rect x="27" y="58" width="7" height="18" rx="2"/>
+    <rect x="35" y="53" width="8" height="28" rx="2"/>
+    <rect x="79" y="53" width="8" height="28" rx="2"/>
+    <rect x="88" y="58" width="7" height="18" rx="2"/>
+  </g>
+</svg>

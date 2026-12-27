@@ -1,0 +1,40 @@
+"use client";
+
+import { useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { remarkWorkoutDays } from "@/lib/coach-markdown";
+import { downloadCoachPdf } from "@/lib/coach-pdf";
+
+export default function CoachAnswer({ content, streaming, saved, onSave }: {
+  content: string;
+  streaming: boolean;
+  saved: boolean;
+  onSave: () => void;
+}) {
+  const article = useRef<HTMLElement>(null);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function download() {
+    if (!article.current || exporting) return;
+    setExporting(true); setError("");
+    try { await downloadCoachPdf(article.current); }
+    catch { setError("Unable to export the PDF. Please try again."); }
+    finally { setExporting(false); }
+  }
+
+  return <>
+    <article ref={article} className={`gym-coach-markdown ${streaming ? "gym-streaming" : ""}`}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkWorkoutDays]} skipHtml components={{
+        table: ({ node, ...props }) => <div className="gym-coach-table-scroll" tabIndex={0} role="region" aria-label="Workout table"><table {...props}/></div>,
+        a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer"/>,
+      }}>{content}</ReactMarkdown>
+    </article>
+    {!streaming && <div className="gym-coach-actions">
+      <button type="button" className="gym-primary" onClick={download} disabled={exporting} aria-busy={exporting}>{exporting ? "Exporting…" : "↓ Download PDF"}</button>
+      <button type="button" className="gym-secondary" onClick={onSave} disabled={saved}>{saved ? "Saved ✓" : "Save response"}</button>
+    </div>}
+    {error && <p className="gym-error mt-3" role="alert">{error}</p>}
+  </>;
+}

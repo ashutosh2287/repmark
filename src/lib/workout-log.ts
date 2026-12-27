@@ -1,0 +1,46 @@
+import { z } from "zod";
+
+export const dateSchema = z.iso.date();
+const numeric = (min: number, max: number) => z.number().min(min).max(max);
+const setSchema = z.object({
+  id: z.uuid(),
+  reps: z.number().int().min(1).max(1000).nullable(),
+  loadKg: numeric(0, 1500).nullable(),
+  seconds: z.number().int().min(1).max(86400).nullable(),
+  done: z.boolean(),
+});
+const exerciseSchema = z.object({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(100),
+  mode: z.enum(["weighted", "bodyweight", "timed"]),
+  sets: z.array(setSchema).min(1).max(50),
+});
+export const workoutSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(["session", "routine"]),
+  date: dateSchema,
+  timeZone: z.string().min(1).max(100),
+  title: z.string().trim().min(1).max(100),
+  notes: z.string().max(2000),
+  minutes: z.number().int().min(0).max(1440),
+  exercises: z.array(exerciseSchema).min(1).max(50),
+}).superRefine((entry,ctx) => {
+  if (entry.exercises.some(ex => ex.sets.some(set =>
+    (entry.kind === "session" && !set.done) ||
+    (ex.mode === "timed" ? set.seconds === null : set.reps === null)))) {
+    ctx.addIssue({code:"custom",message:"Enter reps or time for each completed set."});
+  }
+});
+export type Workout = z.infer<typeof workoutSchema>;
+export type WorkoutExercise = Workout["exercises"][number];
+export type WorkoutSet = WorkoutExercise["sets"][number];
+export type SavedWorkout = { workout: Workout; version: number };
+export function localDate(date = new Date()) {
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
+}
+export const exerciseCatalog = [
+  ["Bench press","weighted"],["Squat","weighted"],["Deadlift","weighted"],["Dumbbell row","weighted"],
+  ["Overhead press","weighted"],["Lat pulldown","weighted"],["Leg press","weighted"],["Biceps curl","weighted"],
+  ["Push-up","bodyweight"],["Pull-up","bodyweight"],["Bodyweight lunge","bodyweight"],
+  ["Plank","timed"],["Running","timed"],["Cycling","timed"],["Jump rope","timed"],
+] as const;

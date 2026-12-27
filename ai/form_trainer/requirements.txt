@@ -1,0 +1,4 @@
+# Proposed direct dependency pins; installation deferred pending approval.
+numpy==2.2.6
+torch==2.7.1
+scikit-learn==1.6.1

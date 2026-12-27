@@ -1,0 +1,12 @@
+// src/components/SupabaseProvider.tsx
+"use client";
+
+import React from "react";
+import { supabase } from "@/lib/supabase";
+import { SessionContextProvider } from "@supabase/auth-helpers-react";
+
+export default function SupabaseProvider({ children }: { children: React.ReactNode }) {
+
+  return <SessionContextProvider supabaseClient={supabase}>{children}</SessionContextProvider>;
+}
+

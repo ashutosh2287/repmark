@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "model_id": "form_trainer",
+  "name": "AI Form Trainer",
+  "architecture": "MoveNet + small temporal neural network",
+  "baseline": "src/lib/rep-tracking.ts and src/lib/form-intelligence.ts",
+  "seed": 42,
+  "python_version": "3.12",
+  "device": "cpu",
+  "feature_enabled": false,
+  "dataset_version": null,
+  "model_version": null,
+  "split_unit": "participant",
+  "prediction_target": "exercise identity, independently labeled mistakes and rep events",
+  "dataset_prerequisites": [
+    "Consented squat, push-up and bicep curl sequences",
+    "Independent rep and mistake labels",
+    "Participant-separated train, validation and test splits"
+  ],
+  "sources": [
+    {
+      "name": "MoveNet SinglePose Thunder/Lightning v4",
+      "license": "Apache-2.0",
+      "url": "https://www.kaggle.com/models/google/movenet/tfJs/singlepose-thunder/4",
+      "status": "existing baseline; reuse planned"
+    }
+  ],
+  "evaluation_metrics": [
+    "per_mistake_precision",
+    "per_mistake_recall",
+    "per_mistake_f1",
+    "rep_count_mae",
+    "phone_latency_ms"
+  ],
+  "approved_thresholds": {
+    "macro_f1": 0.8,
+    "per_mistake_precision": 0.7,
+    "per_mistake_recall": 0.7,
+    "rep_count_mae_max": 1,
+    "median_phone_latency_ms_max": 100,
+    "must_improve_baseline": true,
+    "minimum_unseen_test_people": 5,
+    "minimum_positive_examples_per_mistake": 30,
+    "require_exercise_and_view_breakdown": true,
+    "insufficient_support_status": "insufficient data",
+    "threshold_revision_requires_user_approval": true
+  },
+  "proposed_thresholds": {
+    "macro_f1": 0.8,
+    "per_mistake_precision": 0.7,
+    "per_mistake_recall": 0.7,
+    "rep_count_mae_max": 1,
+    "median_phone_latency_ms_max": 100,
+    "must_improve_baseline": true
+  },
+  "threshold_status": "provisional_user_approved_2026-12-25"
+}

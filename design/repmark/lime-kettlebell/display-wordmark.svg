@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 174" role="img" aria-labelledby="title">
+  <title id="title">Repmark equipment display wordmark</title>
+  <rect width="760" height="174" rx="24" fill="#151719"/>
+  <g transform="translate(33 23)" fill="none" stroke="#F5F6EE" stroke-width="12" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M13 120V22h31c22 0 33 10 33 26S66 75 44 75H13m26 0 43 45"/>
+    <path d="M186 22h-59v98h59m-59-50h49"/>
+    <path d="M226 120V22h32c23 0 36 11 36 27s-13 27-36 27h-32"/>
+    <path d="M334 120V22l38 56 38-56v98"/>
+    <path d="m452 120 30-83 30 83m-48-31h37"/>
+    <path d="M552 120V22h31c22 0 33 10 33 26s-11 27-33 27h-31m26 0 43 45"/>
+    <path d="M659 120V22m0 56 47-56m-36 43 38 55"/>
+    <g stroke="#C7FF3D">
+      <path d="M121 36h12m-12 33h12m-12 34h12" stroke-width="17"/>
+      <circle cx="264" cy="49" r="12" stroke-width="5"/>
+      <path d="M323 30h22m54 0h22m-98 82h22m54 0h22" stroke-width="8"/>
+      <path d="M470 43c-5-5-9-15-5-21 3-5 9-6 17-6s14 1 17 6c4 6 0 16-5 21" stroke-width="6"/>
+      <path d="m698 31 8-9m-6 89 8 9" stroke-width="9"/>
+    </g>
+  </g>
+</svg>

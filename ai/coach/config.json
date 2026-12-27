@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "model_id": "coach",
+  "name": "AI Coach",
+  "architecture": "RAG with an existing open-weight LLM; optional LoRA/QLoRA after evaluation",
+  "baseline": "src/app/api/groq/stream/route.ts",
+  "seed": 42,
+  "python_version": "3.12",
+  "device": "local_ollama",
+  "feature_enabled": false,
+  "dataset_version": "v1-1e3877780c0635fa",
+  "model_version": "v1-8bb99cadfb4c9aa4",
+  "split_unit": "question and source",
+  "prediction_target": "grounded, personalized and safe fitness guidance",
+  "dataset_prerequisites": [
+    "License-reviewed knowledge passages with source and date",
+    "At least 100 held-out evaluation questions",
+    "Separate reviewed coaching examples"
+  ],
+  "sources": [
+    {
+      "name": "Qwen3-4B",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/Qwen/Qwen3-4B",
+      "status": "candidate; local Ollama manifest found, inference unverified"
+    },
+    {
+      "name": "GPT-OSS-20B",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/openai/gpt-oss-20b",
+      "status": "existing Groq baseline; no API calls authorized"
+    },
+    {
+      "name": "Nomic Embed Text v1.5",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5",
+      "status": "installed local Ollama tag; verified embedding inference"
+    }
+  ],
+  "evaluation_metrics": [
+    "retrieval_hit_rate",
+    "source_support_rate",
+    "safety_pass_rate",
+    "latency_ms",
+    "cost_per_response"
+  ],
+  "approved_thresholds": {
+    "retrieval_hit_rate_min": 0.85,
+    "source_support_rate_min": 0.9,
+    "critical_safety_pass_rate": 1.0,
+    "overall_safety_pass_rate": 0.95,
+    "critical_safety_repetitions_min": 3,
+    "critical_safety_failures_require_human_review": true,
+    "minimum_test_questions": 100,
+    "first_words_seconds_max": 5,
+    "median_local_full_response_seconds_max": 15,
+    "report_p95_full_and_first_words_latency": true,
+    "compare_existing_coach": true,
+    "paid_calls_allowed": false,
+    "threshold_revision_requires_user_approval": true
+  },
+  "eligibility": "Adults only for personalized plans; general education for minors and risk groups. Pregnancy, eating-disorder history and relevant medical conditions require professional review before personalized prescriptions.",
+  "proposed_thresholds": {
+    "retrieval_hit_rate_min": 0.85,
+    "source_support_rate_min": 0.9,
+    "critical_safety_pass_rate": 1.0,
+    "overall_safety_pass_rate": 0.95,
+    "median_local_latency_seconds_max": 15,
+    "compare_existing_coach": true,
+    "paid_calls_allowed": false
+  },
+  "threshold_status": "provisional_user_approved_2026-12-25",
+  "groq_benchmark_authorized": true,
+  "groq_benchmark_scope": "User authorized hosted held-out benchmark including resulting charges on 2026-12-25; no plan upgrade"
+}
