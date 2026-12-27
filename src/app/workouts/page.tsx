@@ -321,6 +321,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         <div className="flex flex-wrap justify-between items-center gap-3"><h2>{draft.workout.kind==="routine" ? "Routine editor" : "Workout editor"}</h2>
           <button className="gym-secondary" onClick={()=>{if(window.confirm("Discard this draft?")) void commit(s=>({...s,draft:null}));}}>Discard draft</button>
         </div>
+        <details className="gym-workout-settings gym-disclosure"><summary>Workout details</summary><div className="space-y-4 pt-2">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="gym-field">Title<input maxLength={100} value={draft.workout.title} onChange={e=>edit(w=>({...w,title:e.target.value}))}/></label>
           {draft.workout.kind==="session" && <>
@@ -331,6 +332,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           <label className="gym-field">Weight unit<AnimatedSelect label="Weight unit" value={unit} onValueChange={selectedValue =>setUnit(selectedValue as typeof unit)}><option value="kg">kg</option><option value="lb">lb</option></AnimatedSelect></label>
         </div>
         <label className="gym-field">Notes<textarea maxLength={2000} value={draft.workout.notes} onChange={e=>edit(w=>({...w,notes:e.target.value}))}/></label>
+        </div></details>
         {rest>0 && <div className="flex items-center gap-3 text-orange-300"><span aria-label="Rest timer">{Math.floor(rest/60)}:{String(rest%60).padStart(2,"0")} rest</span>
           <button className="gym-secondary" onClick={()=>void commit(s=>s.draft?{...s,draft:{...s.draft,restUntil:0}}:s)}>Skip rest</button></div>}
         <AnimatePresence initial={false}>

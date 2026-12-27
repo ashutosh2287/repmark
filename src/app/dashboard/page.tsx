@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useAccountProfile } from "@/components/AccountProfile";
 import InstallRepmark from "@/components/InstallRepmark";
 import { AnimatedNumber, LoadingDots } from "@/components/MotionEffects";
 import { useSession } from "@supabase/auth-helpers-react";
@@ -16,6 +17,7 @@ const exerciseNames: Record<string, string> = {
 
 export default function DashboardPage() {
   const session = useSession();
+  const {profile}=useAccountProfile();
   const [history, setHistory] = useState<ExerciseRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -58,7 +60,7 @@ export default function DashboardPage() {
     return { label: date.toLocaleDateString(undefined, { weekday: "short" }), value };
   });
   const maxReps = Math.max(1, ...days.map(day => day.value));
-  const name = session?.user.user_metadata?.full_name?.split(" ")[0] || "Athlete";
+  const name = (profile?.full_name || session?.user.user_metadata?.full_name)?.split(" ")[0] || "Athlete";
   const nextMilestone = [10, 50, 100, 200, 500, 1000].find(value => value > totalReps) || Math.ceil((totalReps + 1) / 1000) * 1000;
 
   return (
@@ -66,7 +68,7 @@ export default function DashboardPage() {
       <div><div className="text-xs font-semibold text-zinc-400 mb-2">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div><h1 className="gym-title">Welcome back, {name}.</h1><p className="gym-subtitle">Here&apos;s your training progress.</p></div>
       <section className="gym-card gym-hero"><div className="max-w-md"><h2 className="!text-3xl">Ready for your next workout?</h2><p className="text-zinc-300 mt-2 mb-5">Log sets, reps, weight and time in your daily workout history.</p><div className="flex flex-wrap gap-2"><Link className="gym-primary" href="/workouts">{logSummary?.draft ? "Resume workout →" : "Log workout →"}</Link><Link className="gym-secondary" href="/form-coach">Open Form Trainer</Link></div><InstallRepmark/>{!!logSummary?.today && <p className="mt-3 text-sm text-zinc-400">{logSummary.today} {logSummary.today===1?"workout":"workouts"} logged today on this device</p>}</div></section>
       {error && <div role="alert" className="gym-error flex justify-between items-center gap-3">{error}<button className="gym-secondary" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <section className="gym-dashboard-stats grid grid-cols-3 gap-2 sm:gap-3">
         {[["Recorded sessions", history.length, "Sessions saved"], ["Total reps", totalReps, "Reps recorded"], ["Active minutes", totalMinutes, "Minutes trained"]].map(([label, value, detail]) => <div key={label} className="gym-card"><p className="text-sm text-zinc-400">{label}</p><p className="gym-metric mt-3">{loading ? <span className="text-zinc-500"><LoadingDots label="Loading statistic" /></span> : <AnimatedNumber value={Number(value)} />}</p><p className="text-xs mt-2 text-zinc-500">{detail}</p></div>)}
       </section>
       <div className="gym-dashboard-layout grid lg:grid-cols-[1.6fr_1fr] gap-4">

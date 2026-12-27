@@ -6,7 +6,7 @@ import { LoadingDots } from "@/components/MotionEffects";
 import CoachAnswer from "@/components/CoachAnswer";
 import { useSession } from "@supabase/auth-helpers-react";
 import { supabase } from "@/lib/supabase";
-import GoalPicker from "@/components/GoalPicker";
+import { useAccountProfile } from "@/components/AccountProfile";
 import { normalizeGoals, nutritionGoalLabels, type NutritionGoal } from "@/lib/nutrition";
 
 type Message = { role: "user" | "assistant"; content: string; profileVersion?: number };
@@ -29,6 +29,7 @@ const suggestions = ["Build a 3-day full-body workout", "Create a home workout w
 
 export default function HomeClient() {
   const session = useSession();
+  const {profile:account,setOpen} = useAccountProfile();
   const [profile, setProfile] = useState(defaultProfile);
   const profileRef = useRef(defaultProfile);
   const [profileStatus, setProfileStatus] = useState<"saved" | "saving" | "local">("saved");
@@ -113,7 +114,9 @@ export default function HomeClient() {
   async function send(text: string) {
     if (!text.trim() || !session || loading || readyKey !== storageKey) return;
     followTail.current = true;
-    const { goals, level, equipment, updatedAt: profileVersion } = profileRef.current;
+    const { level, equipment, updatedAt } = profileRef.current;
+    const goals = account?.fitness_profile.goals ?? profileRef.current.goals;
+    const profileVersion = updatedAt+(account?.fitness_profile.goals ? account.profile_version+1 : 0);
     const next: Message[] = [...messages, { role: "user", content: text.trim(), profileVersion }];
     const contextMessages = next.filter(message => message.profileVersion === profileVersion).slice(-12).map(({ role, content }) => ({ role, content }));
     setMessages([...next, { role: "assistant", content: "", profileVersion }]);
@@ -192,11 +195,11 @@ export default function HomeClient() {
         {error && <div className="gym-error mb-3" role="alert">{error}</div>}
         <form className="flex gap-2 items-end border-t border-zinc-800 pt-4" onSubmit={e=>{e.preventDefault();void send(input);}}><label className="gym-field flex-1"><span className="sr-only">Ask the coach</span><textarea rows={2} value={input} onChange={e=>setInput(e.target.value)} placeholder="Ask about your next workout…" maxLength={2000}/></label>{loading ? <button type="button" className="gym-secondary" onClick={()=>controller.current?.abort()}>Stop</button> : <button className="gym-primary" disabled={!input.trim()}>Send ↑</button>}</form>
       </section>
-      <div className="space-y-4"><section className="gym-card space-y-4"><h2>Your training profile</h2><GoalPicker compact label="Training goals" value={profile.goals} disabled={readyKey !== storageKey} onChange={goals=>changeProfile("goals",goals)}/><label className="gym-field">Experience<AnimatedSelect label="Experience" disabled={readyKey !== storageKey} value={profile.level} onValueChange={selectedValue =>changeProfile("level",selectedValue)}>{levels.map(value=><option key={value}>{value}</option>)}</AnimatedSelect></label><label className="gym-field">Equipment<AnimatedSelect label="Equipment" disabled={readyKey !== storageKey} value={profile.equipment} onValueChange={selectedValue =>changeProfile("equipment",selectedValue)}>{equipmentOptions.map(value=><option key={value}>{value}</option>)}</AnimatedSelect></label>
+      <div className="space-y-4"><details className="gym-card gym-disclosure"><summary>Your training profile</summary><div className="space-y-4 mt-4"><p className="gym-subtitle">{(account?.fitness_profile.goals ?? profile.goals).map(goal=>nutritionGoalLabels[goal]).join(" · ")}</p><button type="button" className="gym-secondary" onClick={()=>setOpen(true)}>Edit goals in profile</button><label className="gym-field">Experience<AnimatedSelect label="Experience" disabled={readyKey !== storageKey} value={profile.level} onValueChange={selectedValue =>changeProfile("level",selectedValue)}>{levels.map(value=><option key={value}>{value}</option>)}</AnimatedSelect></label><label className="gym-field">Equipment<AnimatedSelect label="Equipment" disabled={readyKey !== storageKey} value={profile.equipment} onValueChange={selectedValue =>changeProfile("equipment",selectedValue)}>{equipmentOptions.map(value=><option key={value}>{value}</option>)}</AnimatedSelect></label>
         <p role="status" className="text-xs text-zinc-400">{profileStatus === "saving" ? "Saving preferences…" : profileStatus === "local" ? "Saved on this device. Account sync failed." : "✓ Saved preferences apply to your next reply."}</p>
         {profileStatus === "local" && <button type="button" className="gym-secondary w-full" onClick={() => session && syncProfile(profileRef.current, session.user.id)}>Retry sync</button>}
-      </section>
-        <section className="gym-card"><h2>Saved responses</h2><div className="mt-3 space-y-2">{saved.length===0?<p className="text-sm text-zinc-400">Save a useful response to revisit it here.</p>:saved.map((item,index)=><div key={index} className="gym-saved-item flex items-center gap-2"><button type="button" className="gym-secondary flex-1 !justify-start text-left" onClick={()=>{setMessages(current=>[...current,{role:"assistant",content:item.content,profileVersion:item.profileVersion}]);}}>{item.title}</button><button className="text-sm text-zinc-400" aria-label="Remove saved response" onClick={()=>setSaved(current=>current.filter((_,i)=>i!==index))}>×</button></div>)}</div></section>
+      </div></details>
+        <details className="gym-card gym-disclosure"><summary>Saved responses</summary><div className="mt-3 space-y-2">{saved.length===0?<p className="text-sm text-zinc-400">Save a useful response to revisit it here.</p>:saved.map((item,index)=><div key={index} className="gym-saved-item flex items-center gap-2"><button type="button" className="gym-secondary flex-1 !justify-start text-left" onClick={()=>{setMessages(current=>[...current,{role:"assistant",content:item.content,profileVersion:item.profileVersion}]);}}>{item.title}</button><button className="text-sm text-zinc-400" aria-label="Remove saved response" onClick={()=>setSaved(current=>current.filter((_,i)=>i!==index))}>×</button></div>)}</div></details>
       </div>
     </div>
   </div>;

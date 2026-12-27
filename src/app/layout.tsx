@@ -5,12 +5,15 @@ import React from "react";
 import ClientLayout from "../components/ClientLayout";
 import SupabaseProvider from "../components/SupabaseProvider";
 import RegisterServiceWorker from "../components/RegisterServiceWorker";
+import AccountProfile from "@/components/AccountProfile";
 import { initializeTheme } from "@/lib/theme-preference";
 
 export const metadata = {
   title: "Repmark",
   description: "Log workouts, track progress, and plan your training with Repmark.",
 };
+
+export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -19,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <RegisterServiceWorker />
         <SupabaseProvider>
-          <ClientLayout>{children}</ClientLayout>
+          <AccountProfile><ClientLayout>{children}</ClientLayout></AccountProfile>
         </SupabaseProvider>
       </body>
     </html>

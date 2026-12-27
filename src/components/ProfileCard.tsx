@@ -1,99 +1,230 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
+import { useAccountProfile } from "@/components/AccountProfile";
+import GoalPicker from "@/components/GoalPicker";
+import { activityLabels, avatarBucket, fitnessSchema, readLegacyNutrition, type FitnessProfile } from "@/lib/fitness-profile";
+import { normalizeGoals, nutritionGoalLabels, usesGoalWeight } from "@/lib/nutrition";
 import { supabase } from "@/lib/supabase";
-import { LoadingDots } from "@/components/MotionEffects";
 
-export default function ProfileCard({ onClose }: { onClose: () => void }) {
-  const session = useSession();
-  const user = session?.user;
+const kgPerPound = .45359237;
+const number = (value: string) => value === "" ? undefined : Number(value);
+const rounded = (value: number) => Math.round(value*100)/100;
+
+async function resizePhoto(file: File) {
+  if (!/^image\/(jpeg|png|webp|avif|heic|heif)$/.test(file.type) || file.size > 12*1024*1024) {
+    throw new Error("Choose a photo up to 12 MB. JPEG, PNG and WebP work on most phones.");
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const side = Math.min(image.width,image.height);
+    const canvas = document.createElement("canvas");
+    canvas.width=canvas.height=384;
+    const context = canvas.getContext("2d");
+    if (!context || !side) throw new Error("This photo could not be read.");
+    context.fillStyle="#fff";
+    context.fillRect(0,0,384,384);
+    context.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,384,384);
+    return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob ? resolve(blob) : reject(new Error("Could not prepare this photo.")),"image/jpeg",.85));
+  } catch {
+    throw new Error("Could not open this photo. Try a JPEG or PNG.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+type Section = "Account" | "Body details" | "Goals & activity";
+
+export default function ProfileCard({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => Promise<void> }) {
+  const user = useSession()?.user;
+  const {profile,photo,error:loadError,reload,save} = useAccountProfile();
   const dialog = useRef<HTMLDialogElement>(null);
   const reducedMotion = useReducedMotion();
-  const [name, setName] = useState(user?.user_metadata.full_name || "");
-  const [storedName, setStoredName] = useState(name);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
-  const userId = user?.id;
+  const [section,setSection] = useState<Section>("Account");
+  const [name,setName] = useState("");
+  const [fitness,setFitness] = useState<FitnessProfile>({});
+  const [version,setVersion] = useState<number | null>(null);
+  const [picture,setPicture] = useState<Blob | null | undefined>();
+  const [preview,setPreview] = useState("");
+  const [preparing,setPreparing] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [saved,setSaved] = useState("");
+  const [legacy,setLegacy] = useState<ReturnType<typeof readLegacyNutrition>>(null);
+  const [legacyGoals,setLegacyGoals] = useState<FitnessProfile["goals"]>();
+  const profileChanged = profile && version !== null && profile.profile_version !== version;
 
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (!element.open) element.showModal();
-    return () => { if (element.open) element.close(); };
-  }, []);
-
-  useEffect(() => {
-    if (!userId) { setLoading(false); return; }
-    let active = true;
-    void (async () => {
-      const { data, error } = await supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle();
-      if (!active) return;
-      if (error) setError("Couldn't load profile details. " + error.message);
-      if (data?.full_name) { setName(data.full_name); setStoredName(data.full_name); }
-      setLoading(false);
-    })();
-    return () => { active = false; };
-  }, [userId]);
-
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (!userId || saving || loading) return;
-    const trimmed = name.trim();
-    if (!trimmed) { setError("Enter your display name."); return; }
-    setSaving(true); setError(""); setMessage("");
-    try {
-      const { data, error: profileError } = await supabase.from("profiles")
-        .update({ full_name: trimmed, updated_at: new Date().toISOString() })
-        .eq("id", userId).select("id").maybeSingle();
-      if (profileError) throw profileError;
-      if (!data) throw new Error("Your profile record could not be updated.");
-      const { error: authError } = await supabase.auth.updateUser({ data: { full_name: trimmed } });
-      if (authError) throw authError;
-      setStoredName(trimmed); setName(trimmed);
-      setMessage("Profile updated.");
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Unable to update your profile. Please try again.");
-    } finally { setSaving(false); }
+  function loadDraft() {
+    if (!profile) return;
+    setName(profile.full_name ?? "");
+    setFitness(profile.fitness_profile);
+    setVersion(profile.profile_version);
+    setPicture(undefined);
+    setError("");
+    setSaved("");
   }
 
-  return <motion.dialog
-    ref={dialog}
-    className="gym-profile-dialog"
-    aria-labelledby="profile-heading"
-    onCancel={event => { event.preventDefault(); onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}
-    initial={reducedMotion ? false : { opacity: 0, x: 42 }}
-    animate={{ opacity: 1, x: 0 }}
-    exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: 42 }}
-    transition={{ duration: reducedMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
-  >
+  useEffect(()=>{
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    return ()=>{document.body.style.overflow=overflow;if(element.open)element.close();};
+  },[]);
+
+  useEffect(()=>{
+    if (!profile || version !== null) return;
+    setName(profile.full_name ?? "");
+    setFitness(profile.fitness_profile);
+    setVersion(profile.profile_version);
+  },[profile,version]);
+
+  useEffect(()=>{
+    if (!user) return;
+    setLegacy(readLegacyNutrition(user.id));
+    let cached;
+    try { cached=JSON.parse(localStorage.getItem("ai-gym:coach:"+user.id+":profile")??"null"); } catch {}
+    const remote=user.user_metadata.training_profile;
+    const prior=cached && (!remote || cached.updatedAt > remote.updatedAt) ? cached : remote;
+    setLegacyGoals(prior ? normalizeGoals(prior.goals ?? prior.goal) : undefined);
+  },[user]);
+
+  useEffect(()=>{
+    if (!picture) {setPreview("");return;}
+    const url=URL.createObjectURL(picture);
+    setPreview(url);
+    return ()=>URL.revokeObjectURL(url);
+  },[picture]);
+
+  function change<K extends keyof FitnessProfile>(key: K, value: FitnessProfile[K]) {
+    setFitness(current=>({...current,[key]:value}));
+    setSaved("");
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!profile || version === null || !user || busy || preparing || profileChanged) return;
+    if (!name.trim()) {setSection("Account");setError("Enter a display name.");return;}
+    const checked=fitnessSchema.safeParse(fitness);
+    if (!checked.success) {
+      const field=checked.error.issues[0].path[0];
+      setSection(["age","heightCm","weightKg"].includes(String(field))?"Body details":"Goals & activity");
+      setError("Check the highlighted section. Age must be 18–100, height 100–250 cm, and weight 30–300 kg.");
+      return;
+    }
+    if (checked.data.goals?.includes("weight_goal") && checked.data.goalWeightKg===undefined) {
+      setSection("Goals & activity");
+      setError("Enter a target weight for your weight goal.");
+      return;
+    }
+    setBusy(true);setError("");setSaved("");
+    const bucket=supabase.storage.from(avatarBucket);
+    let upload: string | undefined;
+    try {
+      if (picture) {
+        const target=user.id+"/"+crypto.randomUUID()+".jpg";
+        const {error}=await bucket.upload(target,picture,{contentType:"image/jpeg"});
+        if (error) throw new Error(error.message);
+        upload=target;
+      }
+      const avatarPath=upload ?? (picture===null ? null : profile.avatar_path);
+      const result=await save(version,{full_name:name.trim(),fitness_profile:checked.data,avatar_path:avatarPath});
+      setVersion(result.profile_version);
+      setPicture(undefined);
+      setSaved("Profile saved.");
+      if (profile.avatar_path && profile.avatar_path!==avatarPath) {
+        const {error}=await bucket.remove([profile.avatar_path]);
+        if (error) setSaved("Profile saved. The previous photo could not be removed from private storage.");
+      }
+    } catch (error) {
+      if (upload) void bucket.remove([upload]); // The storage policy protects whichever photo is currently attached.
+      setError(error instanceof Error ? error.message : "Could not save your profile.");
+    } finally {setBusy(false);}
+  }
+
+  const heightUnit=fitness.heightUnit??"cm";
+  const weightUnit=fitness.weightUnit??"kg";
+  const displayWeight=(value?:number)=>value===undefined?"":rounded(value/(weightUnit==="lb"?kgPerPound:1));
+  const photoUrl=preview || (picture===null?"":photo);
+  const havePrior=!!(legacy || legacyGoals?.some(goal=>goal!=="general_fitness"));
+
+  return <motion.dialog ref={dialog} className="gym-profile-dialog" aria-labelledby="profile-heading"
+    onCancel={event=>{event.preventDefault(); if(!busy)onClose();}} onClick={event=>{if(event.target===event.currentTarget&&!busy)onClose();}}
+    initial={reducedMotion?false:{opacity:0,x:36}} animate={{opacity:1,x:0}} exit={{opacity:0,x:reducedMotion?0:36}} transition={{duration:reducedMotion?0:.23}}>
     <div className="gym-profile-panel">
-      <header className="flex items-center justify-between gap-4 border-b border-zinc-800 pb-4">
+      <header className="gym-profile-header">
         <h2 id="profile-heading" className="text-xl font-bold">My profile</h2>
-        <button type="button" className="gym-secondary !min-h-9 !px-3" aria-label="Close profile" onClick={onClose}>×</button>
+        <button type="button" className="gym-secondary" aria-label="Close profile" disabled={busy} onClick={onClose}>×</button>
       </header>
-      <div className="flex items-center gap-4 py-6">
-        <motion.span initial={reducedMotion ? false : { scale: .88 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260, damping: 18 }} className="gym-profile-avatar" aria-hidden="true">{(storedName || user?.email || "A").slice(0,1).toUpperCase()}</motion.span>
-        <div className="min-w-0">
-          <h3 className="text-lg font-bold break-words">{storedName || "Athlete"}</h3>
-          <p className="text-sm text-zinc-400 break-all">{user?.email || "Email unavailable"}</p>
-        </div>
-      </div>
-      {error && <div className="gym-error mb-4" role="alert">{error}</div>}
-      {message && <div className="gym-feedback-enter rounded-lg border border-emerald-700 bg-emerald-950/30 text-emerald-300 p-3 mb-4 text-sm" role="status">✓ {message}</div>}
-      {loading ? <div className="text-zinc-400 flex items-center gap-3"><LoadingDots/> Loading profile…</div> : <form onSubmit={save} className="space-y-4">
-        <label className="gym-field">Display name<input required maxLength={80} autoComplete="name" value={name} onChange={event => {setName(event.target.value);setMessage("");}}/></label>
-        <label className="gym-field">Email address<input value={user?.email || ""} readOnly className="opacity-75"/></label>
-        <div className="rounded-lg border border-zinc-800 px-3 py-3">
-          <p className="text-xs text-zinc-400">Member since</p>
-          <p className="text-sm font-semibold mt-1">{user?.created_at ? new Date(user.created_at).toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"}) : "—"}</p>
-        </div>
-        <button className="gym-primary w-full" disabled={saving || !name.trim() || (name.trim() === storedName && !error)} aria-busy={saving}>{saving ? "Saving…" : "Save profile"}</button>
+      <nav className="gym-profile-tabs" aria-label="Profile sections">
+        {(["Account","Body details","Goals & activity"] as const).map(item=><button type="button" className={section===item?"gym-primary":"gym-secondary"} aria-pressed={section===item} key={item} onClick={()=>setSection(item)}>{item}</button>)}
+      </nav>
+      {loadError && <div className="gym-error" role="alert">{loadError} <button type="button" className="gym-secondary" onClick={()=>void reload()}>Retry</button></div>}
+      {profileChanged && <div className="gym-error" role="alert">A newer profile is available. <button type="button" className="gym-secondary" onClick={loadDraft}>Reload saved details</button></div>}
+      {error && <p className="gym-error" role="alert">{error}</p>}
+      {saved && <p className="gym-subtitle" role="status">{saved}</p>}
+      {!profile && !loadError && <p role="status">Loading profile…</p>}
+      {profile && <form onSubmit={submit} className="gym-profile-form">
+        {section==="Account" && <>
+          <div className="gym-profile-identity">
+            <span className="gym-profile-avatar" aria-hidden="true">{photoUrl ? <AvatarPhoto src={photoUrl}/> : (name||user?.email||"A")[0].toUpperCase()}</span>
+            <div className="min-w-0"><strong className="block break-words">{name||"Athlete"}</strong><p className="gym-subtitle break-all">{user?.email}</p></div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <label className="gym-secondary cursor-pointer"><input className="sr-only" type="file" accept="image/*" disabled={preparing||busy} onChange={async event=>{
+              const file=event.target.files?.[0]; event.target.value="";
+              if(!file)return;
+              setPreparing(true);setError("");setSaved("");
+              try {setPicture(await resizePhoto(file));} catch(error) {setError((error as Error).message);} finally {setPreparing(false);}
+            }}/>{preparing?"Preparing photo…":photoUrl?"Replace photo":"Add profile photo"}</label>
+            {!!photoUrl && <button type="button" className="gym-secondary" disabled={preparing||busy} onClick={()=>{setPicture(null);setSaved("");}}>Remove photo</button>}
+          </div>
+          <label className="gym-field">Display name<input maxLength={80} autoComplete="name" value={name} onChange={event=>{setName(event.target.value);setSaved("");}}/></label>
+        </>}
+        {section==="Body details" && <>
+          <div className="gym-profile-grid">
+            <label className="gym-field">Current age<input type="number" inputMode="numeric" min={18} max={100} value={fitness.age??""} onChange={e=>change("age",number(e.target.value))}/></label>
+            <label className="gym-field">Sex for nutrition<select value={fitness.sex??""} onChange={e=>change("sex",e.target.value as FitnessProfile["sex"]||undefined)}><option value="">Choose an option</option><option value="female">Female</option><option value="male">Male</option><option value="other">Unspecified</option></select></label>
+            <label className="gym-field">Height ({heightUnit})<input type="number" inputMode="decimal" step="any" value={fitness.heightCm===undefined?"":rounded(fitness.heightCm/(heightUnit==="in"?2.54:1))} onChange={e=>change("heightCm",e.target.value===""?undefined:Number(e.target.value)*(heightUnit==="in"?2.54:1))}/></label>
+            <label className="gym-field">Height unit<select value={heightUnit} onChange={e=>change("heightUnit",e.target.value as typeof heightUnit)}><option value="cm">Centimeters</option><option value="in">Inches</option></select></label>
+            <label className="gym-field">Current weight ({weightUnit})<input type="number" inputMode="decimal" step="any" value={displayWeight(fitness.weightKg)} onChange={e=>change("weightKg",e.target.value===""?undefined:Number(e.target.value)*(weightUnit==="lb"?kgPerPound:1))}/></label>
+            <label className="gym-field">Weight unit<select value={weightUnit} onChange={e=>change("weightUnit",e.target.value as typeof weightUnit)}><option value="kg">Kilograms</option><option value="lb">Pounds</option></select></label>
+          </div>
+        </>}
+        {section==="Goals & activity" && <>
+          <GoalPicker label="Current goals" value={fitness.goals??[]} onChange={goals=>{setFitness(current=>({...current,goals,...(!usesGoalWeight(goals)?{goalWeightKg:undefined,goalWeeks:undefined}:{})}));setSaved("");}}/>
+          <label className="gym-field">Typical daily activity<select value={fitness.activity??""} onChange={e=>change("activity",e.target.value as FitnessProfile["activity"]||undefined)}><option value="">Choose an activity level</option>{Object.entries(activityLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+          <div className="flex flex-wrap gap-2"><Link className="gym-secondary" href="/dashboard" onClick={onClose}>View recorded activity</Link><Link className="gym-secondary" href="/nutrition" onClick={onClose}>View nutrition targets</Link></div>
+          {usesGoalWeight(fitness.goals??[]) && <div className="gym-profile-grid">
+            <label className="gym-field">Target weight ({weightUnit})<input type="number" inputMode="decimal" step="any" value={displayWeight(fitness.goalWeightKg)} onChange={e=>change("goalWeightKg",e.target.value===""?undefined:Number(e.target.value)*(weightUnit==="lb"?kgPerPound:1))}/></label>
+            <label className="gym-field">Target timeframe (weeks)<input type="number" inputMode="numeric" min={1} max={104} value={fitness.goalWeeks??""} onChange={e=>change("goalWeeks",number(e.target.value))}/></label>
+          </div>}
+        </>}
+        {section!=="Account" && havePrior && !Object.keys(profile.fitness_profile).length && <details className="gym-profile-previous">
+          <summary>Review previous settings</summary>
+          {legacy && <div><p>{legacy.goals?.map(goal=>nutritionGoalLabels[goal]).join(", ") || "Previous nutrition measurements and activity"}</p>
+            <button type="button" className="gym-secondary" onClick={()=>setFitness(current=>({...legacy,...Object.fromEntries(Object.entries(current).filter(([,value])=>value!==undefined))}))}>Fill blanks from Nutrition</button></div>}
+          {legacyGoals && <div><p>Coach goals · {legacyGoals.map(goal=>nutritionGoalLabels[goal]).join(", ")}</p>
+            <button type="button" className="gym-secondary" onClick={()=>change("goals",legacyGoals)}>Use Coach goals</button></div>}
+        </details>}
+        <div className="gym-profile-save"><button type="submit" className="gym-primary w-full" disabled={busy||preparing||!!profileChanged||version===null} aria-busy={busy}>{busy?"Saving…":"Save changes"}</button></div>
       </form>}
+      {section==="Account" && <div className="gym-profile-signout"><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
+        setBusy(true);try {await onSignOut();} catch {setError("Could not sign out. Try again.");} finally {setBusy(false);}
+      }}>Sign out</button></div>}
     </div>
   </motion.dialog>;
+}
+
+export function AvatarPhoto({src}:{src:string}) {
+  // Object URLs come from the authenticated storage download or this device's preview.
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className="gym-account-photo" src={src} alt=""/>;
 }

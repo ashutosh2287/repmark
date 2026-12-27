@@ -1,7 +1,7 @@
 "use client";
 
 import AnimatedSelect from "@/components/AnimatedSelect";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatedNumber, LoadingDots } from "@/components/MotionEffects";
 import { useSession } from "@supabase/auth-helpers-react";
 import { supabase } from "@/lib/supabase";
@@ -10,12 +10,14 @@ import { FOODS } from "@/lib/food-data";
 import { planMeals } from "@/lib/recipes";
 import NutritionModelCheck from "@/components/NutritionModelCheck";
 import GoalPicker from "@/components/GoalPicker";
+import { useAccountProfile } from "@/components/AccountProfile";
+import { activityLabels, calculatorProfile, fitnessSchema } from "@/lib/fitness-profile";
 
 type Nutrition = ReturnType<typeof calculateNutrition>;
 type MealPlan = ReturnType<typeof planMeals>;
 type SavedPlan = { id: string; label: string | null; target_calories: number; created_at: string; veg_only: boolean; meals_count: number; plan: { inputs: MacroInput; nutrition: Nutrition; meals: MealPlan["items"]; totals: MealPlan["totals"]; calculationVersion?: number } };
 
-const initial: MacroInput = { goal: "general_fitness", sex: "male", age: 22, heightCm: 175, weightKg: 70, activity: "moderate" };
+const initial: MacroInput = { goal: "general_fitness", sex: "other", age: 0, heightCm: 0, weightKg: 0, activity: "moderate" };
 const mealLabel = (meal: MealPlan["items"][number]) => { const tag = meal.tags.find(tag => ["breakfast", "lunch", "dinner", "snack"].includes(tag)); return tag ? tag[0].toUpperCase() + tag.slice(1) : "Meal"; };
 const formatWeight = (kg: number, unit: "kg" | "lb") => Math.round((unit === "kg" ? kg : kg / 0.45359237) * 10) / 10;
 const goalDescriptions: Record<MacroInput["goal"], string> = {
@@ -31,6 +33,7 @@ const goalDescriptions: Record<MacroInput["goal"], string> = {
 
 export default function NutritionPage() {
   const session = useSession();
+  const {profile,setOpen,save:saveAccount} = useAccountProfile();
   const [form, setForm] = useState(initial);
   const [nutrition, setNutrition] = useState<Nutrition | null>(null);
   const [calculatedForm, setCalculatedForm] = useState<MacroInput | null>(null);
@@ -43,6 +46,10 @@ export default function NutritionPage() {
   const [saved, setSaved] = useState<SavedPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [editingInputs, setEditingInputs] = useState(false);
+  const editingRef = useRef(false);
+  const [inputVersion,setInputVersion] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [eaten, setEaten] = useState<number[]>([]);
@@ -79,6 +86,31 @@ export default function NutritionPage() {
     } catch { setForm(initial); }
     setLoadedProfileUser(userId);
   }, [userId]);
+
+  const fitness = profile?.fitness_profile;
+  useEffect(()=>{
+    if (!profile || editingRef.current) return;
+    setInputVersion(profile.profile_version);
+    if (!Object.keys(profile.fitness_profile).length) return;
+    setForm(current=>calculatorProfile(current,profile.fitness_profile));
+    setHeightUnit(profile.fitness_profile.heightUnit??"cm");
+    setWeightUnit(profile.fitness_profile.weightUnit??"kg");
+  },[profile]);
+
+  async function saveNutritionProfile() {
+    if (!profile || inputVersion===null || profile.profile_version!==inputVersion) return;
+    const activity = form.energyMethod !== "mifflin" && form.palCategory
+      ? {inactive:"sedentary",low_active:"light",active:"active",very_active:"athlete"} as const : null;
+    const result=fitnessSchema.safeParse({age:form.age,sex:form.sex,heightCm:form.heightCm,weightKg:form.weightKg,goals,
+      activity:activity ? activity[form.palCategory] : form.activity,goalWeightKg:form.goalWeightKg,goalWeeks:form.goalWeeks,heightUnit,weightUnit});
+    if (!result.success || (goals.includes("weight_goal") && result.data.goalWeightKg===undefined)) {
+      setError("Enter valid age, height, weight and any required target weight before saving to your profile."); return;
+    }
+    setSavingProfile(true);setError("");setMessage("");
+    try { const next=await saveAccount(inputVersion,{fitness_profile:result.data});setInputVersion(next.profile_version);setMessage("Nutrition details saved to your profile."); }
+    catch (error) { setError((error as Error).message); }
+    finally { setSavingProfile(false); }
+  }
 
   useEffect(() => {
     if (!userId || loadedProfileUser !== userId) return;
@@ -225,28 +257,38 @@ export default function NutritionPage() {
     <div><h1 className="gym-title">Nutrition</h1><p className="gym-subtitle">Set your daily targets and plan meals around your training goals.</p></div>
     {process.env.NODE_ENV === "development" && <NutritionModelCheck/>}
     {error && <div className="gym-error" role="alert">{error}</div>}{message && <div role="status" className="gym-card !border-emerald-700 text-emerald-300">{message}</div>}
-    <div className="gym-nutrition-layout grid xl:grid-cols-[1fr_1.2fr] gap-4">
-      <form onSubmit={calculate} className="gym-card space-y-4"><h2>Your nutrition profile</h2>
+    <div className="gym-nutrition-layout">
+      <section className="gym-card gym-nutrition-inputs">
+        <h2>Your nutrition profile</h2>
+        {fitness && Object.keys(fitness).length ? <p className="gym-subtitle">{[fitness.age && `Age ${fitness.age}`, fitness.sex && (fitness.sex==="other"?"Unspecified sex for calculation":fitness.sex==="male"?"Male":"Female"), fitness.heightCm && `${Math.round(heightUnit==="in"?fitness.heightCm/2.54:fitness.heightCm)} ${heightUnit}`, fitness.weightKg && `${formatWeight(fitness.weightKg,weightUnit)} ${weightUnit}`, fitness.activity && activityLabels[fitness.activity]].filter(Boolean).join(" · ")}{fitness.goals?.length ? <><br/>{fitness.goals.map(goal=>nutritionGoalLabels[goal]).join(", ")}{fitness.goalWeightKg && ` · Target ${formatWeight(fitness.goalWeightKg,weightUnit)} ${weightUnit}`}{fitness.goalWeeks && ` in ${fitness.goalWeeks} weeks`}</> : null}</p> : <p className="gym-subtitle">Add your details for a personal estimate.</p>}
+        <div className="gym-inline-actions"><button type="button" className="gym-primary" aria-expanded={editingInputs} aria-controls="nutrition-inputs" onClick={()=>{editingRef.current=!editingInputs;setEditingInputs(!editingInputs);}}>{editingInputs?"Hide inputs":nutrition?"Edit calculation":"Set up targets"}</button>
+          <button type="button" className="gym-secondary" onClick={()=>setOpen(true)}>Edit profile</button></div>
+        {profile && profile.profile_version!==inputVersion && <div className="mt-4"><p className="gym-subtitle" role="status">Your saved profile has newer details.</p><button type="button" className="gym-secondary mt-2" onClick={()=>{
+          setForm(current=>calculatorProfile(current,profile.fitness_profile));setInputVersion(profile.profile_version);
+          setHeightUnit(profile.fitness_profile.heightUnit??"cm");setWeightUnit(profile.fitness_profile.weightUnit??"kg");setError("");
+        }}>Load saved details</button></div>}
+        <form id="nutrition-inputs" hidden={!editingInputs} onSubmit={calculate} className="space-y-4 mt-5">
         <div className="rounded-xl border border-orange-500/25 bg-orange-500/5 p-4 space-y-3">
           <GoalPicker label="What are your goals?" value={goals} onChange={changeGoals}/>
           <p className="text-xs leading-relaxed text-zinc-400">{goals.length === 1 ? goalDescriptions[goals[0]] : "Your selected goals combine into one daily calorie and macro target."}</p>
           {usesGoalWeight(goals) && <div className="gym-feedback-enter space-y-3">
             <label className="gym-field">Target weight ({weightUnit}){!goals.includes("weight_goal") && <span className="text-xs font-normal text-zinc-400">Optional</span>}<input type="number" step="any" min={weightUnit === "kg" ? 30 : 66} max={weightUnit === "kg" ? 300 : 662} required={goals.includes("weight_goal")} placeholder={weightUnit === "kg" ? "e.g. 75" : "e.g. 165"} value={form.goalWeightKg === undefined ? "" : formatWeight(form.goalWeightKg, weightUnit)} onChange={event => setForm(current => ({...current, goalWeightKg: event.target.value === "" ? undefined : Number(event.target.value) * (weightUnit === "kg" ? 1 : 0.45359237), goalWeeks: event.target.value === "" ? undefined : current.goalWeeks}))}/></label>
-            <label className="gym-field">Target timeframe (optional)<AnimatedSelect label="Target timeframe (optional)" value={form.goalWeeks ?? ""} disabled={form.goalWeightKg === undefined} onValueChange={selectedValue => setForm(current => ({ ...current, goalWeeks: selectedValue ? Number(selectedValue) : undefined }))}><option value="">No specific deadline</option>{[4,8,12,16,24,52].map(weeks=><option key={weeks} value={weeks}>{weeks} weeks</option>)}</AnimatedSelect></label>
+            <label className="gym-field">Target timeframe (optional)<AnimatedSelect label="Target timeframe (optional)" value={form.goalWeeks ?? ""} disabled={form.goalWeightKg === undefined} onValueChange={selectedValue => setForm(current => ({ ...current, goalWeeks: selectedValue ? Number(selectedValue) : undefined }))}><option value="">No specific deadline</option>{[...new Set([4,8,12,16,24,52,...(form.goalWeeks?[form.goalWeeks]:[])])].sort((a,b)=>a-b).map(weeks=><option key={weeks} value={weeks}>{weeks} weeks</option>)}</AnimatedSelect></label>
             {form.goalWeightKg !== undefined && Number.isFinite(form.goalWeightKg) && <div className="rounded-lg bg-zinc-900/80 p-3 flex items-center justify-between gap-3 text-sm"><div><p className="text-xs text-zinc-400">Current weight</p><p className="font-semibold">{formatWeight(form.weightKg,weightUnit)} {weightUnit}</p></div><span aria-hidden="true" className="text-orange-400">→</span><div className="text-right"><p className="text-xs text-zinc-400">Target weight</p><p className="font-semibold text-orange-300">{formatWeight(form.goalWeightKg,weightUnit)} {weightUnit}</p></div></div>}
           </div>}
         </div>
-        <div className="gym-nutrition-fields grid grid-cols-2 gap-3"><label className="gym-field">Age<input type="number" min="18" max="100" required value={form.age} onChange={e => setForm({...form,age:Number(e.target.value)})}/></label><label className="gym-field">Sex (calculation)<AnimatedSelect label="Sex (calculation)" value={form.sex} onValueChange={selectedValue =>setForm({...form,sex:selectedValue as MacroInput["sex"]})}><option value="male">Male</option><option value="female">Female</option><option value="other">Unspecified (midpoint estimate)</option></AnimatedSelect></label></div>
-        <div className="gym-nutrition-fields grid grid-cols-2 gap-3"><label className="gym-field">Height ({heightUnit})<input type="number" required min={heightUnit==="cm"?100:39} max={heightUnit==="cm"?250:99} step="any" value={Math.round((heightUnit==="cm"?form.heightCm:form.heightCm/2.54)*10)/10} onChange={e=>setForm({...form,heightCm:Number(e.target.value)*(heightUnit==="cm"?1:2.54)})}/></label><label className="gym-field">Height unit<AnimatedSelect label="Height unit" value={heightUnit} onValueChange={selectedValue =>setHeightUnit(selectedValue as "cm"|"in")}><option value="cm">Centimeters</option><option value="in">Inches</option></AnimatedSelect></label></div>
-        <div className="gym-nutrition-fields grid grid-cols-2 gap-3"><label className="gym-field">Current weight ({weightUnit})<input type="number" required min={weightUnit==="kg"?30:66} max={weightUnit==="kg"?300:662} step="any" value={formatWeight(form.weightKg,weightUnit)} onChange={e=>setForm({...form,weightKg:Number(e.target.value)*(weightUnit==="kg"?1:0.45359237)})}/></label><label className="gym-field">Weight unit<AnimatedSelect label="Weight unit" value={weightUnit} onValueChange={selectedValue =>setWeightUnit(selectedValue as "kg"|"lb")}><option value="kg">Kilograms</option><option value="lb">Pounds</option></AnimatedSelect></label></div>
+        <div className="gym-nutrition-fields grid grid-cols-2 gap-3"><label className="gym-field">Age<input type="number" min="18" max="100" required value={form.age||""} onChange={e => setForm({...form,age:Number(e.target.value)})}/></label><label className="gym-field">Sex (calculation)<AnimatedSelect label="Sex (calculation)" value={form.sex} onValueChange={selectedValue =>setForm({...form,sex:selectedValue as MacroInput["sex"]})}><option value="male">Male</option><option value="female">Female</option><option value="other">Unspecified (midpoint estimate)</option></AnimatedSelect></label></div>
+        <div className="gym-nutrition-fields grid grid-cols-2 gap-3"><label className="gym-field">Height ({heightUnit})<input type="number" required min={heightUnit==="cm"?100:39} max={heightUnit==="cm"?250:99} step="any" value={form.heightCm?Math.round((heightUnit==="cm"?form.heightCm:form.heightCm/2.54)*10)/10:""} onChange={e=>setForm({...form,heightCm:Number(e.target.value)*(heightUnit==="cm"?1:2.54)})}/></label><label className="gym-field">Height unit<AnimatedSelect label="Height unit" value={heightUnit} onValueChange={selectedValue =>setHeightUnit(selectedValue as "cm"|"in")}><option value="cm">Centimeters</option><option value="in">Inches</option></AnimatedSelect></label></div>
+        <div className="gym-nutrition-fields grid grid-cols-2 gap-3"><label className="gym-field">Current weight ({weightUnit})<input type="number" required min={weightUnit==="kg"?30:66} max={weightUnit==="kg"?300:662} step="any" value={form.weightKg?formatWeight(form.weightKg,weightUnit):""} onChange={e=>setForm({...form,weightKg:Number(e.target.value)*(weightUnit==="kg"?1:0.45359237)})}/></label><label className="gym-field">Weight unit<AnimatedSelect label="Weight unit" value={weightUnit} onValueChange={selectedValue =>setWeightUnit(selectedValue as "kg"|"lb")}><option value="kg">Kilograms</option><option value="lb">Pounds</option></AnimatedSelect></label></div>
         <label className="gym-field">Maintenance calculation<AnimatedSelect label="Maintenance calculation" value={form.energyMethod ?? "dri2023"} onValueChange={selectedValue =>setForm({...form,energyMethod:selectedValue as MacroInput["energyMethod"]})}><option value="dri2023">2023 National Academies (recommended)</option><option value="mifflin">Mifflin–St Jeor + activity multiplier</option><option value="known">My established maintenance calories</option></AnimatedSelect></label>
         {form.energyMethod === "known" && <label className="gym-field">Established daily maintenance (kcal)<input type="number" min="1000" max="12000" value={form.knownMaintenance ?? ""} onChange={e=>setForm({...form,knownMaintenance:e.target.value ? Number(e.target.value) : undefined})}/><span className="text-xs text-zinc-400">Use average intake while your weight was stable over several weeks, or a professionally measured estimate.</span></label>}
         {form.energyMethod !== "mifflin" && <label className="gym-field">Whole-day activity<AnimatedSelect label="Whole-day activity" value={form.palCategory ?? activityCategory(form.activity)} onValueChange={selectedValue =>setForm({...form,palCategory:selectedValue as MacroInput["palCategory"]})}><option value="inactive">Inactive · mostly seated, normal daily tasks</option><option value="low_active">Low active · daily walking and some exercise</option><option value="active">Active · sustained daily movement and training</option><option value="very_active">Very active · strenuous work or training most days</option></AnimatedSelect><span className="text-xs text-zinc-400">Choose based on your entire day, including work, walking and training.</span></label>}
         {form.energyMethod === "mifflin" && <label className="gym-field">Activity level<AnimatedSelect label="Activity level" value={form.activity} onValueChange={selectedValue =>setForm({...form,activity:selectedValue as MacroInput["activity"],palCategory:activityCategory(selectedValue as MacroInput["activity"])})}><option value="sedentary">Sedentary · mostly sitting</option><option value="light">Light · some activity</option><option value="moderate">Moderate · regular exercise</option><option value="active">Active · frequent training</option><option value="athlete">Very active · intensive training</option></AnimatedSelect></label>}
         <button className="gym-primary w-full">Calculate targets</button>
+        <button type="button" className="gym-secondary w-full" disabled={!profile || savingProfile || profile.profile_version!==inputVersion} onClick={()=>void saveNutritionProfile()}>{savingProfile?"Saving…":"Save inputs to profile"}</button>
       </form>
-      <div className="space-y-4">
-        <section className="gym-card">
+      </section>
+        <section className="gym-card gym-nutrition-targets">
           <h2>Daily targets</h2>
           {nutrition ? <>
             <p className="text-xs mt-3 text-zinc-400">Estimated daily energy target · {calculationVersion < 5 ? "Saved calculation" : nutrition.method === "known" ? "Established maintenance" : nutrition.method === "mifflin" ? "Mifflin–St Jeor" : "2023 DRI"}</p>
@@ -286,7 +328,7 @@ export default function NutritionPage() {
             {targetsStale && <p className="mt-3 text-sm text-orange-300" role="status">Your profile changed. Calculate targets again before planning meals.</p>}
           </> : <p className="text-zinc-400 mt-5">Calculate your profile to see estimated calorie and macro targets.</p>}
         </section>
-        <section className="gym-card space-y-4">
+        <section className="gym-card gym-nutrition-meals space-y-4">
           <h2>Meal preferences</h2>
           <label className="gym-field">Meals per day<AnimatedSelect label="Meals per day" value={mealCount} onValueChange={selectedValue =>setMealCount(Number(selectedValue))}><option value={2}>2 meals</option><option value={3}>3 meals</option><option value={4}>4 meals</option></AnimatedSelect></label>
           <label className="flex gap-2 items-center text-sm text-zinc-300"><input type="checkbox" checked={vegetarian} onChange={e=>setVegetarian(e.target.checked)}/> Vegetarian only</label>
@@ -294,7 +336,6 @@ export default function NutritionPage() {
           <button className="gym-primary w-full" disabled={!nutrition || targetsStale} onClick={()=>generatePlan()}>Generate meal plan</button>
           {plan && !planStale && <button className="gym-secondary w-full" onClick={()=>generatePlan(alternative+1)}>Try another meal combination</button>}
         </section>
-      </div>
     </div>
     {plan && nutrition && <section className="gym-card">
       <div className="flex flex-wrap items-center justify-between gap-3">
