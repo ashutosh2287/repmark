@@ -7,9 +7,9 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-gray-900 text-white">
       {/* Navigation */}
-      <nav className="flex items-center justify-between px-8 py-6 bg-gray-800">
+      <nav className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-8 sm:py-6 bg-gray-800">
         <h1><RepmarkBrand className="w-32 sm:w-44"/></h1>
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-6">
           <Link href="/" className="text-blue-400 hover:text-blue-300 transition-colors">Home</Link>
           <Link href="/about" className="text-gray-300 hover:text-blue-400 transition-colors">About</Link>
           <Link href="/plans" className="text-gray-300 hover:text-blue-400 transition-colors">Plans</Link>
@@ -32,11 +32,11 @@ export default function Home() {
       </nav>
 
       {/* Main Content */}
-      <div className="max-w-4xl mx-auto px-8 py-16">
+      <div className="max-w-4xl mx-auto px-4 py-10 sm:px-8 sm:py-16">
         {/* Hero Section */}
         <div className="text-center mb-16">
           <h2 className="text-lg text-blue-400 font-medium mb-4">Transform Your Fitness Journey</h2>
-          <h1 className="text-5xl md:text-6xl font-bold text-white mb-6">
+          <h1 className="text-4xl sm:text-5xl md:text-6xl font-bold text-white mb-6">
             Shape Your Body<br />
             <span className="text-blue-400">Be Strong</span>
           </h1>

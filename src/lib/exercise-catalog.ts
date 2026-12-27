@@ -14,7 +14,7 @@ const groups: ExerciseGroup[] = [
   {category:"Chest",mode:"weighted",perSide:true,names:["Single-arm dumbbell bench press","Single-arm dumbbell incline press","Single-arm dumbbell floor press","Single-arm cable chest press","Single-arm cable chest fly","Single-arm machine chest press"]},
   {category:"Chest",mode:"bodyweight",names:["Push-up","Incline push-up","Decline push-up","Knee push-up","Diamond push-up","Wide-grip push-up","Dip","Chest dip"]},
   {category:"Chest",mode:"bodyweight",perSide:true,names:["Single-arm push-up","Archer push-up"]},
-  {category:"Back",mode:"weighted",names:["Deadlift","Sumo deadlift","Trap bar deadlift","Dumbbell row","Barbell bent-over row","Pendlay row","T-bar row","Chest-supported dumbbell row","Seated cable row","Wide-grip cable row","Close-grip cable row","Machine row","Lat pulldown","Close-grip lat pulldown","Wide-grip lat pulldown","Reverse-grip lat pulldown","Straight-arm pulldown","Dumbbell pullover","Cable pullover","Weighted pull-up","Weighted chin-up","Barbell shrug","Dumbbell shrug","Weighted inverted row"]},
+  {category:"Back",mode:"weighted",names:["Deadlift","Sumo deadlift","Trap bar deadlift","Dumbbell row","Barbell bent-over row","Pendlay row","T-bar row","Chest-supported T-bar row","Chest-supported dumbbell row","Seated cable row","Wide-grip cable row","Close-grip cable row","Machine row","Lat pulldown","Close-grip lat pulldown","Wide-grip lat pulldown","Reverse-grip lat pulldown","Straight-arm pulldown","Dumbbell pullover","Cable pullover","Weighted pull-up","Weighted chin-up","Barbell shrug","Dumbbell shrug","Weighted inverted row"]},
   {category:"Back",mode:"weighted",perSide:true,names:["Single-arm dumbbell row","Single-arm cable row","Single-arm machine row","Single-arm lat pulldown","Single-arm straight-arm pulldown","Meadows row","Single-arm landmine row"]},
   {category:"Back",mode:"bodyweight",names:["Pull-up","Chin-up","Neutral-grip pull-up","Wide-grip pull-up","Inverted row","Scapular pull-up","Negative pull-up"]},
   {category:"Back",mode:"bodyweight",perSide:true,names:["Archer pull-up","Single-arm inverted row"]},
@@ -62,4 +62,22 @@ export const exerciseCatalog: CatalogEntry[] = groups.flatMap(({category, mode, 
 
 export function exerciseNameKey(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+}
+
+function searchName(text: string) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+    .replace(/\b(?:one|1) arm\b/g, "single arm").replace(/\b(?:double|2) arm\b/g, "two arm")
+    .replace(/\b(push|pull|chin)ups?\b/g, "$1 up").replace(/\bpull ?downs?\b/g, "pull down")
+    .replace(/\b(ups|dips|rows|curls|presses)\b/g, word => word === "presses" ? "press" : word.slice(0, -1));
+}
+
+export function exerciseSearchRank(name: string, query: string) {
+  const target = searchName(name);
+  const search = searchName(query);
+  if (!search) return 0;
+  if (target === search) return 100;
+  if (target.startsWith(search)) return 80;
+  if (` ${target}`.includes(` ${search}`)) return 60;
+  if (search.split(" ").every(word => target.split(" ").some(part => part.startsWith(word)))) return 40;
+  return -1;
 }

@@ -18,7 +18,7 @@ function matchesSearch(label: ReactNode, query: string): boolean {
   return words.every(word => compact.includes(word.replace(/[^a-z0-9]/g, "").replace(/s$/, "")));
 }
 
-export default function AnimatedSelect({ value, onValueChange, children, disabled = false, className = "", editable = false, id, label, maxLength }: {
+export default function AnimatedSelect({ value, onValueChange, children, disabled = false, className = "", editable = false, id, label, maxLength, searchRank, emptyMessage }: {
   value: string | number;
   onValueChange: (value: string) => void;
   children: ReactNode;
@@ -28,6 +28,8 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
   id?: string;
   label?: string;
   maxLength?: number;
+  searchRank?: (value: string, query: string) => number;
+  emptyMessage?: string;
 }) {
   const listId = useId();
   const anchor = useRef<HTMLSpanElement>(null);
@@ -43,7 +45,12 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
     return [{ value: String(child.props.value ?? optionText(child.props.children)), label: child.props.children, disabled: !!child.props.disabled }];
   });
   const selected = options.find(option => option.value === String(value));
-  const visible = editable && filter ? options.filter(option => matchesSearch(option.label, String(value))) : options;
+  const visible = editable && filter
+    ? searchRank
+      ? options.map(option => ({ option, rank: searchRank(option.value, String(value)) }))
+        .filter(({ rank }) => rank >= 0).sort((a, b) => b.rank - a.rank).map(({ option }) => option)
+      : options.filter(option => matchesSearch(option.label, String(value)))
+    : options;
   const expanded = open && !disabled;
 
   function close() {
@@ -138,7 +145,8 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
     }
     if (expanded && (event.key === "Enter" || (!editable && event.key === " "))) {
       event.preventDefault();
-      if (visible[active]) choose(visible[active]); else close();
+      const option = visible[active] ?? (editable && filter && value ? visible[0] : undefined);
+      if (option) choose(option); else close();
       return;
     }
     if (!editable && (event.key === "Home" || event.key === "End")) {
@@ -162,7 +170,7 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
   return <span ref={anchor} className={`gym-select ${editable ? "gym-select-editable" : ""} ${className}`} data-open={expanded}>
     {editable ? <>
       <input id={id} aria-label={label} role="combobox" aria-autocomplete="list" aria-expanded={expanded} aria-controls={expanded ? listId : undefined} aria-activedescendant={activeId} aria-haspopup="listbox" disabled={disabled} autoComplete="off" maxLength={maxLength}
-        value={value} onClick={() => { if (!expanded) show(); }} onChange={event => { onValueChange(event.target.value); setFilter(true); setActive(-1); setOpen(true); }} onKeyDown={keyboard}/>
+        value={value} onFocus={() => { if (value) setFilter(true); setOpen(true); }} onChange={event => { onValueChange(event.target.value); setFilter(true); setActive(-1); setOpen(true); }} onKeyDown={keyboard}/>
       <button type="button" className="gym-select-arrow" aria-label={expanded ? "Close exercise suggestions" : "Browse exercise suggestions"} aria-expanded={expanded} aria-controls={expanded ? listId : undefined} disabled={disabled}
         onClick={() => expanded ? close() : show()} onKeyDown={keyboard}>{chevron}</button>
     </> : <button type="button" role="combobox" id={id} aria-label={label} aria-expanded={expanded} aria-controls={expanded ? listId : undefined} aria-activedescendant={activeId} aria-haspopup="listbox" className="gym-select-trigger" disabled={disabled} onClick={() => expanded ? close() : show()} onKeyDown={keyboard}>
@@ -177,7 +185,7 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
           className="gym-select-option" data-active={active === index} onMouseDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); event.stopPropagation(); choose(option); }}>
           <span>{option.label}</span>{String(value) === option.value && <span aria-hidden="true" className="gym-select-check">✓</span>}
         </div>)}
-        {!visible.length && <p className="gym-select-empty" role="status">No matching exercises. You can enter your own name.</p>}
+        {!visible.length && <p className="gym-select-empty" role="status">{emptyMessage ?? "No matching exercises. You can enter your own name."}</p>}
       </motion.div>}
     </AnimatePresence>, document.body)}
   </span>;

@@ -10,6 +10,7 @@ import { supabase } from "@/lib/supabase";
 import { LoadingDots } from "@/components/MotionEffects";
 import { workoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
 import ProfileCard from "@/components/ProfileCard";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const navigation = [
   { href: "/dashboard", label: "Dashboard", symbol: "▦" },
@@ -71,10 +72,10 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
         </div>
       </aside>
       <div className={`gym-main ${collapsed ? "gym-main-wide" : ""}`}>
-        <header className="gym-topbar"><RepmarkBrand className="w-28 md:hidden"/><span className="hidden md:block text-zinc-400 text-sm">{navigation.find(item => item.href === pathname)?.label || "Your workspace"}</span><div className="flex items-center gap-3"><span className="text-sm text-zinc-300 hidden sm:block">{name}</span><button className="gym-avatar gym-avatar-button" type="button" aria-label="Open my profile" aria-haspopup="dialog" aria-expanded={profileOpen} title="My profile" disabled={!session} onClick={() => setProfileOpen(true)}>{name.slice(0, 1).toUpperCase()}</button><button className="text-xs md:hidden text-zinc-300" onClick={logout}>Sign out</button></div></header>
+        <header className="gym-topbar"><RepmarkBrand className="w-28 md:hidden"/><span className="hidden md:block text-zinc-400 text-sm">{navigation.find(item => item.href === pathname)?.label || "Your workspace"}</span><div className="flex items-center gap-2 sm:gap-3"><span className="text-sm text-zinc-300 hidden sm:block">{name}</span><ThemeToggle/><button className="gym-avatar gym-avatar-button" type="button" aria-label="Open my profile" aria-haspopup="dialog" aria-expanded={profileOpen} title="My profile" disabled={!session} onClick={() => setProfileOpen(true)}>{name.slice(0, 1).toUpperCase()}</button><button className="gym-mobile-signout text-xs md:hidden text-zinc-300" onClick={logout}>Sign out</button></div></header>
         <main className="gym-content"><div key={pathname} className="gym-page-enter">{isLoading ? <div className="gym-card text-zinc-400 flex items-center gap-3"><LoadingDots/>Loading your workspace…</div> : session ? children : connectionError ? <div className="gym-card space-y-3" role="alert"><h2>Connection interrupted</h2><p className="text-zinc-400">Your session could not be refreshed. Check your internet connection and retry.</p><button className="gym-primary" onClick={()=>window.location.reload()}>Retry connection</button><Link href="/signin" className="gym-secondary inline-block">Sign in again</Link></div> : <div className="gym-card">Please sign in to continue.</div>}</div></main>
       </div>
-      <nav className="gym-mobile-nav" aria-label="Mobile navigation">{navigation.map(item => <Link key={item.href} href={item.href} className={pathname === item.href ? "active" : ""}><span aria-hidden="true">{item.symbol}</span><span>{item.label}</span></Link>)}</nav>
+      <nav className="gym-mobile-nav" aria-label="Mobile navigation">{navigation.map(item => <Link key={item.href} href={item.href} aria-label={item.label} aria-current={pathname===item.href ? "page" : undefined} className={pathname === item.href ? "active" : ""}><span aria-hidden="true">{item.symbol}</span><span>{item.href==="/workouts" ? "Workouts" : item.href==="/form-coach" ? "Form" : item.href==="/coach" ? "Coach" : item.label}</span></Link>)}</nav>
       <AnimatePresence>{profileOpen && session && <ProfileCard key="profile" onClose={() => setProfileOpen(false)} />}</AnimatePresence>
     </div>
   );

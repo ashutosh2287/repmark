@@ -164,13 +164,13 @@ export default function HomeClient() {
   return <div className="space-y-6">
     <div><h1 className="gym-title">AI Coach</h1><p className="gym-subtitle">Get personalized workout ideas and training guidance.</p></div>
     <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-4">
-      <section className="gym-card flex flex-col min-h-[580px] min-w-0"><div className="flex items-center justify-between gap-3 border-b border-zinc-800 pb-4"><div><h2>Coach conversation</h2>{process.env.NODE_ENV === "development" ? <label className="text-xs">Answer provider <AnimatedSelect label="Answer provider" disabled={loading} value={localCoach ? "local" : "groq"} onValueChange={selectedValue =>setLocalCoach(selectedValue==="local")}><option value="groq">Groq</option><option value="local">Repmark Coach · local preview</option></AnimatedSelect></label> : <p className="text-xs text-zinc-500 mt-1">Powered by Groq</p>}</div><button disabled={loading} className="gym-secondary" onClick={()=>{setMessages([]);setError("");}}>New chat</button></div>
-        <div ref={chatScroll} className="flex-1 grid content-start gap-4 min-h-60 max-h-[70vh] overflow-y-auto py-5 pr-1 min-w-0" onScroll={event => {
+      <section className="gym-coach-shell gym-card flex flex-col"><div className="flex items-center justify-between gap-3 border-b border-zinc-800 pb-4"><div><h2>Coach conversation</h2>{process.env.NODE_ENV === "development" ? <label className="text-xs">Answer provider <AnimatedSelect label="Answer provider" disabled={loading} value={localCoach ? "local" : "groq"} onValueChange={selectedValue =>setLocalCoach(selectedValue==="local")}><option value="groq">Groq</option><option value="local">Repmark Coach · local preview</option></AnimatedSelect></label> : <p className="text-xs text-zinc-500 mt-1">Powered by Groq</p>}</div><button disabled={loading} className="gym-secondary" onClick={()=>{setMessages([]);setError("");}}>New chat</button></div>
+        <div ref={chatScroll} className="gym-coach-scroll flex-1 grid content-start gap-3 min-h-60 max-h-[70vh] overflow-y-auto py-3 sm:py-5 pr-1 min-w-0" onScroll={event => {
           const element = event.currentTarget;
           followTail.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
         }}>
           {messages.length === 0 ? (
-            <div className="text-center py-12">
+            <div className="text-center py-5 sm:py-12">
               <span className="text-orange-400 text-4xl">✦</span>
               <h3 className="text-xl font-bold mt-4">What are we training today?</h3>
               <p className="text-zinc-400 text-sm mt-2">Choose a suggestion or ask a question.</p>
@@ -179,7 +179,7 @@ export default function HomeClient() {
               </div>
             </div>
           ) : messages.map((message,index) => (
-            <div key={index} className={`gym-chat-bubble rounded-xl p-4 min-w-0 ${message.role === "user" ? "max-w-[85%] bg-orange-950/70 border border-orange-800 self-end justify-self-end" : "w-full bg-zinc-900 border border-zinc-800"}`}>
+            <div key={index} className={`gym-chat-bubble rounded-xl p-3 sm:p-4 min-w-0 ${message.role === "user" ? "max-w-[85%] bg-orange-950/70 border border-orange-800 self-end justify-self-end" : "w-full bg-zinc-900 border border-zinc-800"}`}>
               <p className="text-xs font-semibold text-orange-300 mb-3">{message.role === "user" ? "You" : "AI Coach"}</p>
               {message.role === "user" ? <p className="whitespace-pre-wrap break-words text-sm leading-6">{message.content}</p> : message.content ? (
                 <CoachAnswer content={message.content} streaming={loading && index === messages.length-1} saved={saved.some(item => item.content === message.content)} onSave={() => saveAnswer(message)}/>

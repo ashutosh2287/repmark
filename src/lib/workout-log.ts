@@ -8,6 +8,7 @@ const setSchema = z.object({
   loadKg: numeric(0, 1500).nullable(),
   seconds: z.number().int().min(1).max(86400).nullable(),
   done: z.boolean(),
+  warmup: z.literal(true).optional(),
   side: z.enum(["left", "right"]).optional(),
 });
 const exerciseSchema = z.object({

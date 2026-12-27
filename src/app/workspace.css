@@ -1,0 +1,101 @@
+.gym-auth-surface { background: #101113; }
+.gym-photo-panel { color: #f5f5f6; }
+.gym-theme-toggle { display: grid; place-items: center; width: 56px; min-height: 44px; flex: 0 0 56px; }
+.gym-theme-track { display: flex; align-items: center; width: 51px; height: 29px; padding: 3px; border-radius: 999px; background: #292b30; border: 1px solid #51535d; }
+.gym-theme-toggle[aria-checked="true"] .gym-theme-track { justify-content: flex-end; }
+.gym-theme-knob { display: grid; place-items: center; width: 21px; height: 21px; line-height: 1; border-radius: 50%; background: #ffb66e; color: #371d0d; font-size: 17px; font-weight: 700; }
+.gym-theme-toggle[data-interacted="true"] .gym-theme-knob { animation: gym-theme-squash 300ms cubic-bezier(.22,1,.36,1); }
+.gym-theme-toggle[data-interacted="true"][aria-checked="true"] .gym-theme-knob { --theme-start: -19px; }
+.gym-theme-toggle[data-interacted="true"][aria-checked="false"] .gym-theme-knob { --theme-start: 19px; }
+@keyframes gym-theme-squash {
+  from { transform: translateX(var(--theme-start)) scale(.92,1.05); }
+  40% { transform: translateX(calc(var(--theme-start) * .35)) scale(1.3,.78); }
+  72% { transform: translateX(0) scale(.93,1.07); }
+  to { transform: translateX(0) scale(1); }
+}
+.gym-favorite.gym-secondary { padding: 0; width: 44px; min-height: 44px; flex: 0 0 44px; }
+.gym-favorite[aria-pressed="true"] { color: #fb7185; }
+.gym-heart-fill { animation: gym-heart-fill 420ms cubic-bezier(.22,1,.36,1); }
+@keyframes gym-heart-fill {
+  from { transform: translate(-4px,22px); }
+  60% { transform: translate(2px,5px); }
+  to { transform: translate(0,0); }
+}
+.gym-filter-check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; cursor: pointer; }
+.gym-field .gym-filter-check input { width: 17px; height: 17px; padding: 0; accent-color: #f97316; }
+.gym-workout-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.gym-workout-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 5px; max-width: 32rem; }
+.gym-workout-days .gym-secondary { flex-direction: column; gap: 0; min-width: 0; min-height: 46px; padding: 3px; font-size: 11px; }
+.gym-workout-days .gym-secondary strong { font-size: 15px; }
+.gym-workout-days [aria-pressed="true"] { border-color: #f97316; color: #fb923c; }
+.gym-workout-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+.gym-workout-table th, .gym-workout-table td { padding: 8px 6px; text-align: left; vertical-align: top; border-bottom: 1px solid #383a42; overflow-wrap: anywhere; }
+.gym-workout-table th:first-child { width: 49%; }
+.gym-workout-table th:last-child, .gym-workout-table td:last-child { width: 52px; padding-inline: 4px; }
+.gym-workout-table tbody tr:last-child td { border-bottom: 0; }
+.gym-workout-table summary { cursor: pointer; min-height: 44px; padding-block: 9px; }
+.gym-workout-table summary::marker { color: #f97316; }
+.gym-table-compact { display: none; }
+.gym-workout-exercises { display: grid; gap: 8px; margin-top: 10px; padding-inline-start: 12px; font-size: 13px; }
+.gym-workout-exercises ul { margin-top: 3px; }
+.gym-coach-shell { min-height: 580px; min-width: 0; }
+.gym-form-layout > *, .gym-nutrition-layout > *, .gym-dashboard-layout > * { min-width: 0; }
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+[data-theme="light"] :is(.gym-app,.gym-auth-surface) { background: #f6f4f0; color: #201d1a; color-scheme: light; }
+[data-theme="light"] :is(.gym-card,.gym-sidebar,.gym-mobile-nav,.gym-profile-dialog,.gym-select-menu,.gym-goal-choice) { background: #fffdfa; color: #201d1a; border-color: #ded6cb; }
+[data-theme="light"] :is(.gym-topbar,.gym-workout-table th,.gym-workout-table td) { border-color: #ded6cb; }
+[data-theme="light"] :is(.gym-secondary,.gym-select-arrow,.gym-theme-track,.gym-collapse) { background: #f0eae3; color: #29241f; border-color: #d7cbbd; }
+[data-theme="light"] :is(.gym-field input,.gym-field textarea,.gym-select-trigger) { background: #fffdfa; color: #201d1a; border-color: #c9beb1; }
+[data-theme="light"] :is(.gym-field,.gym-subtitle,.gym-select-empty,.gym-nav-link,.gym-mobile-nav a) { color: #5f5750; }
+[data-theme="light"] :is(.gym-metric,.gym-coach-markdown,.gym-coach-markdown strong,.gym-coach-markdown p:first-child > strong:only-child,.gym-coach-markdown h1,.gym-coach-markdown h2,.gym-coach-markdown h4) { color: #201d1a; }
+[data-theme="light"] :is(.gym-nav-link.active,.gym-mobile-nav a.active,.gym-select-chevron,.gym-select-check,.gym-workout-days [aria-pressed="true"],.gym-coach-markdown a,.gym-coach-markdown h3) { color: #9b3e09; }
+[data-theme="light"] :is(.gym-nav-highlight,.gym-nav-link:hover,.gym-avatar,.gym-goal-choice.is-selected,.gym-select-option[aria-selected="true"],.gym-select-option[data-active="true"],.gym-coach-markdown th) { background: #fce7d3; color: #963607; }
+[data-theme="light"] :is(.gym-coach-markdown pre,.gym-coach-markdown code,.gym-coach-markdown tbody tr:nth-child(even)) { background: #f0eae3; }
+[data-theme="light"] :is(.gym-coach-table-scroll,.gym-coach-markdown th,.gym-coach-markdown td,.gym-coach-markdown h2,.gym-coach-markdown hr,.gym-coach-actions) { border-color: #ded6cb; }
+[data-theme="light"] .gym-coach-markdown blockquote { color: #5f5750; }
+[data-theme="light"] :is(.gym-field:focus-within,.gym-goal-choice.is-selected .gym-goal-check) { color: #9b3e09; }
+[data-theme="light"] .gym-favorite[aria-pressed="true"] { color: #bd254f; }
+[data-theme="light"] .gym-error { background: #fff0ef; color: #942b2f; border-color: #d58c8a; }
+[data-theme="light"] .gym-hero { background: linear-gradient(90deg,#fffdfa 0%,#fffdfaf0 58%,#fffdfab5 100%),url('/gym-bg.jpg') center 55% / cover; }
+[data-theme="light"] :is(.gym-app,.gym-profile-dialog) :is(.bg-zinc-900,.bg-zinc-950,.bg-zinc-800) { background-color: #f0eae3; }
+[data-theme="light"] :is(.gym-app,.gym-profile-dialog) :is(.border-zinc-700,.border-zinc-800,.border-zinc-900) { border-color: #ded6cb; }
+[data-theme="light"] :is(.gym-app,.gym-profile-dialog) .divide-zinc-800 > :not(:last-child) { border-color: #ded6cb; }
+[data-theme="light"] :is(.gym-app,.gym-profile-dialog) :is(.text-zinc-200,.text-zinc-300,.text-white,.text-zinc-100) { color: #322b25; }
+[data-theme="light"] :is(.gym-app,.gym-profile-dialog) :is(.text-zinc-400,.text-zinc-500) { color: #625950; }
+[data-theme="light"] :is(.gym-app,.gym-profile-dialog) :is(.text-orange-300,.text-orange-400) { color: #9b3e09; }
+[data-theme="light"] .gym-chat-bubble.bg-orange-950\/70 { background: #fff0df; border-color: #efc5a0; }
+[data-theme="light"] :is(.gym-meal-card.is-eaten,.gym-feedback-enter.bg-emerald-950\/30,.gym-feedback-enter.bg-emerald-950\/40) { background: #e7f5eb; color: #21633b; border-color: #85b99a; }
+[data-theme="light"] .gym-photo-panel :is(.text-zinc-300,.text-zinc-400) { color: #e4e4e7; }
+[data-theme="light"] .gym-photo-panel .text-orange-400 { color: #ffb66e; }
+[data-theme="light"] .gym-form-camera .text-zinc-400 { color: #b8b8c0; }
+
+@media (max-width: 767px) {
+  .gym-topbar { min-height: 59px; padding: 8px 12px; }
+  .gym-avatar-button { width: 44px; height: 44px; }
+  .gym-mobile-signout { min-height: 44px; padding-inline: 4px; white-space: nowrap; }
+  .gym-content { padding: 18px 12px calc(78px + env(safe-area-inset-bottom)); }
+  .gym-mobile-nav a { min-height: 44px; align-content: center; line-height: 1.2; }
+  .gym-app :is(input:not([type="checkbox"]):not([type="radio"]),textarea) { min-width: 0; font-size: 16px; }
+  .gym-workout-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }
+  .gym-workout-tabs button { padding-inline: 3px; font-size: 12px; }
+  .gym-workout-table .gym-table-wide { display: none; }
+  .gym-workout-table th:first-child { width: auto; }
+  .gym-table-compact { display: block; margin-top: 4px; font-size: 12px; opacity: .78; }
+  .gym-set-label { flex-basis: 100%; padding: 2px 0; }
+  .gym-workout-set .gym-field { min-width: min(40%, 85px); }
+  .gym-coach-shell { min-height: 0; }
+  .gym-coach-scroll { min-height: 14rem; max-height: min(56dvh, 36rem); }
+  .gym-coach-markdown th,.gym-coach-markdown td { padding: 8px; }
+  .gym-profile-panel { padding: 18px; }
+  .gym-form-camera { min-height: 0; }
+}
+@media (max-width: 370px) {
+  .gym-topbar { padding-inline: 8px; }
+  .gym-topbar > img { width: 99px; }
+  .gym-nutrition-fields { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gym-theme-knob,.gym-heart-fill { animation: none !important; }
+}
