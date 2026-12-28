@@ -6,7 +6,7 @@ type ExerciseMode = WorkoutExercise["mode"];
 type CatalogEntry = { name: string; mode: ExerciseMode; category: ExerciseCategory; perSide: boolean };
 
 export const exerciseCategories = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Forearms", "Legs", "Glutes", "Core", "Full body", "Cardio"] as const;
-type ExerciseCategory = typeof exerciseCategories[number];
+export type ExerciseCategory = typeof exerciseCategories[number];
 type ExerciseGroup = { category: ExerciseCategory; mode: ExerciseMode; names: string[]; perSide?: boolean };
 
 const groups: ExerciseGroup[] = [

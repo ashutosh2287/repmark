@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { exerciseCategories } from "./exercise-catalog";
 
 export const dateSchema = z.iso.date();
 const numeric = (min: number, max: number) => z.number().min(min).max(max);
@@ -16,6 +17,7 @@ const exerciseSchema = z.object({
   name: z.string().trim().min(1).max(100),
   mode: z.enum(["weighted", "bodyweight", "timed", "weighted_timed"]),
   perSide: z.boolean().optional(),
+  bodyPart: z.enum(exerciseCategories).optional(),
   sets: z.array(setSchema).min(1).max(50),
 });
 export const workoutSchema = z.object({

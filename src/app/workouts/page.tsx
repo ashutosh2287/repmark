@@ -2,11 +2,14 @@
 
 import AnimatedSelect from "@/components/AnimatedSelect";
 import FavoriteButton from "@/components/FavoriteButton";
+import GymAttendance from "@/components/GymAttendance";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
 import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
-import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank } from "@/lib/exercise-catalog";
+import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank, type ExerciseCategory } from "@/lib/exercise-catalog";
+import { exerciseBodyPart, groupWorkoutHistory } from "@/lib/workout-history";
+import { useGymAttendance } from "@/lib/use-gym-attendance";
 import { emptyLog, workoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
 
 const blankSet = (side?: WorkoutSet["side"], warmup?: true): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {}),...(warmup ? {warmup} : {})});
@@ -40,6 +43,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [tab,setTab] = useState<"Today"|"History"|"Routines"|"Progress">("Today");
   const [date,setDate] = useState(localDate);
   const [filter,setFilter] = useState("");
+  const [historyPart,setHistoryPart] = useState<ExerciseCategory | "all">("all");
+  const [historyLimit,setHistoryLimit] = useState("10");
   const [from,setFrom] = useState("");
   const [to,setTo] = useState("");
   const [metric,setMetric] = useState("");
@@ -54,6 +59,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [clock,setClock] = useState(Date.now);
   const [restLength,setRestLength] = useState(90);
   const reducedMotion = useReducedMotion();
+  const attendance = useGymAttendance(user);
   const favoritesKey = `repmark-favorites:${user}`;
 
   useEffect(() => {
@@ -249,6 +255,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const tableRows = (tab==="Today" ? sessions.filter(row=>row.workout.date===pickedDate) : range.filter(({workout})=>
     [workout.title,...workout.exercises.map(ex=>ex.name)].some(name=>name.toLowerCase().includes(filter.trim().toLowerCase()))))
     .filter(row=>!favoriteWorkouts || favorites.workouts.includes(row.workout.id));
+  const historyDays = tab==="History" ? groupWorkoutHistory(tableRows,historyPart,historyLimit==="all" ? Infinity : Number(historyLimit)) : [];
   const trend = range.flatMap(({workout})=>{
     const sets=workout.exercises.filter(ex=>exerciseKey(ex)===selectedMetric?.key).flatMap(ex=>ex.sets.filter(set=>!set.warmup && set.side===selectedMetric?.side));
     if(!sets.length) return [];
@@ -275,7 +282,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     const name=canonicalName;
     if (!name) return;
     edit(workout=>({...workout,exercises:[...workout.exercises,{
-      id:crypto.randomUUID(),name,mode,...(perSide ? {perSide:true} : {}),
+      id:crypto.randomUUID(),name,mode,...(perSide ? {perSide:true} : {}),...(recent?.bodyPart ? {bodyPart:recent.bodyPart} : {}),
       sets:copyLast && recent ? recent.sets.map(set=>({...set,id:crypto.randomUUID(),done:false})) : perSide ? [blankSet("left"),blankSet("right")] : [blankSet()],
     }]}));
     setExerciseName("");
@@ -316,6 +323,10 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </div>
       </div>)}
       {storageError && <p role="alert" className="gym-error">{storageError}</p>}
+      {(tab==="Today" || tab==="History") && (attendance.pending>0 || attendance.error || attendance.storageError) && <div className="flex flex-wrap items-center gap-2 text-sm">
+        <p role="status">{attendance.storageError || attendance.error || (attendance.busy ? "Syncing attendance…" : "Attendance changes pending sync.")}</p>
+        {!attendance.busy && <button type="button" className="gym-secondary" onClick={()=>void attendance.sync()}>Sync attendance</button>}
+      </div>}
       {message && <p role="status" className="gym-card text-sm">{message}</p>}
       {draft ? <section className="gym-card space-y-4">
         <div className="flex flex-wrap justify-between items-center gap-3"><h2>{draft.workout.kind==="routine" ? "Routine editor" : "Workout editor"}</h2>
@@ -339,6 +350,10 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           {draft.workout.exercises.map(ex=> <motion.div key={ex.id} className="rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
             <div className="flex gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
               <button className="gym-secondary shrink-0" aria-label={`Remove ${ex.name}`} onClick={()=>edit(w=>({...w,exercises:w.exercises.filter(item=>item.id!==ex.id)}))}>Remove</button></div>
+            {!exerciseBodyPart({name:ex.name}) && <label className="gym-field max-w-56">Body part · optional
+              <AnimatedSelect label={`Body part for ${ex.name}`} value={ex.bodyPart??""} onValueChange={value=>changeExercise(ex.id,current=>({...current,bodyPart:(value || undefined) as ExerciseCategory | undefined}))}>
+                <option value="">Unassigned</option>{exerciseCategories.map(part=><option key={part} value={part}>{part}</option>)}
+              </AnimatedSelect></label>}
             {ex.perSide && <p className="text-xs text-zinc-400">Left and right are logged independently.</p>}
             {ex.sets.map((set,index)=> <div key={set.id} className="gym-workout-set flex flex-wrap items-end gap-2 rounded-lg bg-zinc-900 p-2">
               <span className={`gym-set-label py-2 text-sm ${set.side||set.warmup?"basis-full font-semibold text-orange-300":""}`}>{setLabel(ex,set,index)}</span>
@@ -379,16 +394,16 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           <div className="flex flex-wrap gap-3 items-end">
             <label className="gym-field">Workout date<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
             <button className="gym-primary" onClick={()=>begin("session")}>{pickedDate===localDate() ? "Start workout" : "Log past workout"}</button>
+            <button type="button" className="gym-secondary" disabled={pickedDate>localDate()} onClick={()=>attendance.mark(pickedDate,!attendance.visits.has(pickedDate))}>{attendance.visits.has(pickedDate)?"Clear gym visit":"Mark gym visit"}</button>
           </div>
           <div className="gym-workout-days" aria-label="Last seven days">{Array.from({length:7},(_,i)=>{
             const d=new Date();d.setDate(d.getDate()-6+i);const day=localDate(d);
             return <button key={day} className="gym-secondary" aria-label={`${formatDate(day)}, ${sessions.filter(row=>row.workout.date===day).length} workouts`} aria-pressed={pickedDate===day} onClick={()=>setDate(day)}><span>{d.toLocaleDateString(undefined,{weekday:"short"})}</span><strong>{d.getDate()}</strong></button>;
           })}</div>
         </section>}
-        {(tab==="History" || tab==="Progress") && <div className="grid gap-3 sm:grid-cols-3">
+        {tab==="Progress" && <div className="grid gap-3 sm:grid-cols-3">
           <label className="gym-field">From<input type="date" value={from} max={to || undefined} onChange={e=>setFrom(e.target.value)}/></label>
           <label className="gym-field">To<input type="date" value={to} min={from || undefined} onChange={e=>setTo(e.target.value)}/></label>
-          {tab==="History" && <label className="gym-field">Filter by title or exercise<input type="search" value={filter} onChange={e=>setFilter(e.target.value)}/></label>}
         </div>}
         {tab==="Routines" && <button className="gym-primary" onClick={()=>begin("routine")}>Create routine</button>}
         {tab==="Progress" ? <section className="gym-card space-y-3"><h2>Exercise progress</h2><p className="text-sm text-zinc-400">Last 7 days · {sessions.filter(({workout})=>{const since=new Date();since.setDate(since.getDate()-6);return workout.date>=localDate(since)&&workout.date<=localDate();}).length} sessions</p>
@@ -409,7 +424,30 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             <details><summary>Exercises</summary>{workoutDetails(row)}</details>{workoutActions(row)}
           </article>)}
           {!records.some(row=>row.workout.kind==="routine") && <p className="gym-card">Save a routine to reuse your exercises and sets.</p>}
-        </div> : <section className="gym-card min-w-0 space-y-3">
+        </div> : tab==="History" ? <>
+          <section className="gym-card min-w-0 space-y-3">
+            <h2>Workout history</h2>
+            <div className="gym-history-filters">
+              <label className="gym-field">Body part<AnimatedSelect label="Body part" value={historyPart} onValueChange={value=>setHistoryPart(value as ExerciseCategory | "all")}><option value="all">All body parts</option>{exerciseCategories.map(part=><option key={part} value={part}>{part}</option>)}</AnimatedSelect></label>
+              <label className="gym-field">Show<AnimatedSelect label="Show" value={historyLimit} onValueChange={setHistoryLimit}><option value="5">Last 5 days</option><option value="10">Last 10 days</option><option value="all">All matches</option></AnimatedSelect></label>
+            </div>
+            <details className="gym-disclosure"><summary>More filters</summary><div className="grid gap-3 sm:grid-cols-2">
+              <label className="gym-field">From<input type="date" value={from} max={to || undefined} onChange={event=>setFrom(event.target.value)}/></label>
+              <label className="gym-field">To<input type="date" value={to} min={from || undefined} onChange={event=>setTo(event.target.value)}/></label>
+              <label className="gym-field">Filter by title or exercise<input type="search" value={filter} onChange={event=>setFilter(event.target.value)}/></label>
+              <label className="gym-filter-check"><input type="checkbox" checked={favoriteWorkouts} onChange={event=>setFavoriteWorkouts(event.target.checked)}/> Favorites only</label>
+            </div></details>
+            {historyDays.length ? <div className="gym-history-days">{historyDays.map(day=><details key={day.date} className="gym-history-day">
+              <summary><strong>{formatDate(day.date)}, {day.date.slice(0,4)}</strong><span>{day.rows.length} {day.rows.length===1?"workout":"workouts"}</span><span className="gym-history-tags">{[...day.parts].join(" · ") || "No tagged working sets"}</span></summary>
+              <div>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
+                <summary>{row.workout.title} · {row.workout.minutes} min{row.pending ? " · Pending sync" : ""}</summary>
+                <div className="mt-2 flex gap-2 items-center"><FavoriteButton name={row.workout.title} pressed={favorites.workouts.includes(row.workout.id)} onToggle={()=>toggleFavorite("workouts",row.workout.id)}/><span className="text-sm text-zinc-400">{row.workout.exercises.length} exercises</span></div>
+                {workoutDetails(row)}{workoutActions(row)}
+              </details>)}</div>
+            </details>)}</div> : <p className="gym-subtitle">{sessions.length ? "No workout days match these filters." : "Finished workouts appear here."}</p>}
+          </section>
+          <GymAttendance visits={attendance.visits} workouts={sessions.map(row=>row.workout)} onMark={attendance.mark}/>
+        </> : <section className="gym-card min-w-0 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap"><h2>{tab==="Today" ? "Workouts for "+formatDate(pickedDate) : "Workout history"}</h2>
             <label className="gym-filter-check"><input type="checkbox" checked={favoriteWorkouts} onChange={event=>setFavoriteWorkouts(event.target.checked)}/> Favorites only</label></div>
           {tableRows.length ? <table className="gym-workout-table" aria-label={tab==="Today" ? "Workouts for selected date" : "Workout history"}>
