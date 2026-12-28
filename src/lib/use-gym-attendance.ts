@@ -9,7 +9,7 @@ type Snapshot = { visits: string[]; pending: Record<string,Change> };
 const empty: Snapshot = { visits: [], pending: {} };
 const activeSyncs = new Map<string,Promise<void>>();
 
-export function useGymAttendance(userId: string) {
+export function useGymAttendance(userId?: string) {
   const key = `repmark-attendance:${userId}`;
   const current = useRef<Snapshot>(empty);
   const memoryOnly = useRef(false);
@@ -35,7 +35,7 @@ export function useGymAttendance(userId: string) {
   },[key]);
 
   const sync = useCallback(async ()=>{
-    if (!navigator.onLine || activeSyncs.has(key)) return;
+    if (!userId || !navigator.onLine || activeSyncs.has(key)) return;
     setBusy(true);
     const run = async ()=>{
       const table = supabase.from("gym_attendance");
@@ -82,6 +82,7 @@ export function useGymAttendance(userId: string) {
   },[key,read,store,userId]);
 
   useEffect(()=>{
+    if (!userId) return;
     const refresh = ()=>{const saved=read();current.current=saved;setSnapshot(saved);};
     function onStorage(event: StorageEvent) { if (event.key===key) refresh(); }
     refresh();
@@ -91,10 +92,10 @@ export function useGymAttendance(userId: string) {
     window.addEventListener("focus",sync);
     window.addEventListener("storage",onStorage);
     return ()=>{window.removeEventListener("online",sync);window.removeEventListener("focus",sync);window.removeEventListener("storage",onStorage);};
-  },[key,read,sync]);
+  },[key,read,sync,userId]);
 
   function mark(day:string,visited:boolean) {
-    if (!dateSchema.safeParse(day).success || day>localDate()) return;
+    if (!userId || !dateSchema.safeParse(day).success || day>localDate()) return;
     const latest = read();
     store({...latest,pending:{...latest.pending,[day]:{visited,id:crypto.randomUUID()}}});
     void sync();

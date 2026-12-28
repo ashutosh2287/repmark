@@ -9,7 +9,7 @@ import { useSession } from "@supabase/auth-helpers-react";
 import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
 import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank, type ExerciseCategory } from "@/lib/exercise-catalog";
 import { exerciseBodyPart, groupWorkoutHistory } from "@/lib/workout-history";
-import { useGymAttendance } from "@/lib/use-gym-attendance";
+import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import { emptyLog, workoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
 
 const blankSet = (side?: WorkoutSet["side"], warmup?: true): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {}),...(warmup ? {warmup} : {})});
@@ -59,7 +59,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [clock,setClock] = useState(Date.now);
   const [restLength,setRestLength] = useState(90);
   const reducedMotion = useReducedMotion();
-  const attendance = useGymAttendance(user);
+  const attendance = useAttendance();
   const favoritesKey = `repmark-favorites:${user}`;
 
   useEffect(() => {
@@ -323,10 +323,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </div>
       </div>)}
       {storageError && <p role="alert" className="gym-error">{storageError}</p>}
-      {(tab==="Today" || tab==="History") && (attendance.pending>0 || attendance.error || attendance.storageError) && <div className="flex flex-wrap items-center gap-2 text-sm">
-        <p role="status">{attendance.storageError || attendance.error || (attendance.busy ? "Syncing attendance…" : "Attendance changes pending sync.")}</p>
-        {!attendance.busy && <button type="button" className="gym-secondary" onClick={()=>void attendance.sync()}>Sync attendance</button>}
-      </div>}
+      {(tab==="Today" || tab==="History") && <AttendanceSyncStatus/>}
       {message && <p role="status" className="gym-card text-sm">{message}</p>}
       {draft ? <section className="gym-card space-y-4">
         <div className="flex flex-wrap justify-between items-center gap-3"><h2>{draft.workout.kind==="routine" ? "Routine editor" : "Workout editor"}</h2>

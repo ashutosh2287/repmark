@@ -5,6 +5,8 @@ import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
 import { useAccountProfile } from "@/components/AccountProfile";
+import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
+import GymAttendance from "@/components/GymAttendance";
 import GoalPicker from "@/components/GoalPicker";
 import { activityLabels, avatarBucket, fitnessSchema, readLegacyNutrition, type FitnessProfile } from "@/lib/fitness-profile";
 import { normalizeGoals, nutritionGoalLabels, usesGoalWeight } from "@/lib/nutrition";
@@ -44,6 +46,7 @@ type Section = "Account" | "Body details" | "Goals & activity";
 export default function ProfileCard({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => Promise<void> }) {
   const user = useSession()?.user;
   const {profile,photo,error:loadError,reload,save} = useAccountProfile();
+  const {visits,mark} = useAttendance();
   const dialog = useRef<HTMLDialogElement>(null);
   const reducedMotion = useReducedMotion();
   const [section,setSection] = useState<Section>("Account");
@@ -216,9 +219,9 @@ export default function ProfileCard({ onClose, onSignOut }: { onClose: () => voi
         </details>}
         <div className="gym-profile-save"><button type="submit" className="gym-primary w-full" disabled={busy||preparing||!!profileChanged||version===null} aria-busy={busy}>{busy?"Saving…":"Save changes"}</button></div>
       </form>}
-      {section==="Account" && <div className="gym-profile-signout"><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
+      {section==="Account" && <><GymAttendance visits={visits} onMark={mark} compact/><AttendanceSyncStatus/><div className="gym-profile-signout"><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
         setBusy(true);try {await onSignOut();} catch {setError("Could not sign out. Try again.");} finally {setBusy(false);}
-      }}>Sign out</button></div>}
+      }}>Sign out</button></div></>}
     </div>
   </motion.dialog>;
 }

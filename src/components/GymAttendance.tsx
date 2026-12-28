@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import { localDate, type Workout } from "@/lib/workout-log";
 
 const dateLabel = (day:string) => new Date(day+"T12:00:00").toLocaleDateString(undefined,{dateStyle:"full"});
 const weekdays = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const mondayOffset = (day:Date) => (day.getDay()+6)%7;
 
-export default function GymAttendance({visits,workouts,onMark}: {
-  visits: Set<string>; workouts: Workout[]; onMark: (date:string,visited:boolean)=>void;
+export default function GymAttendance({visits,workouts,onMark,compact=false}: {
+  visits: Set<string>; workouts?: Workout[]; onMark: (date:string,visited:boolean)=>void; compact?: boolean;
 }) {
+  const titleId=useId();
   const today = localDate();
   const [selected,setSelected] = useState(today);
   const [month,setMonth] = useState(()=>new Date(today+"T12:00:00"));
@@ -21,7 +22,7 @@ export default function GymAttendance({visits,workouts,onMark}: {
   const monthlyVisits = monthDays.filter(day=>visits.has(day)).length;
   const weekEnd = last.getDate()+(6-mondayOffset(last));
   const heatmap = Array.from({length:26*7},(_,index)=>localDate(new Date(year,monthIndex,weekEnd-(26*7-1)+index,12)));
-  const selectedWorkouts = workouts.filter(workout=>workout.date===selected);
+  const selectedWorkouts = workouts?.filter(workout=>workout.date===selected);
 
   function changeMonth(amount:number) {
     const next = new Date(year,monthIndex+amount,1,12);
@@ -48,12 +49,12 @@ export default function GymAttendance({visits,workouts,onMark}: {
     return <button type="button" key={day} data-date={day} className="gym-attendance-square" data-visited={visited}
       title={`${dateLabel(day)} · ${visited ? "Gym visit" : "No visit recorded"}`} aria-label={`${dateLabel(day)} · ${visited ? "Gym visit" : "No visit recorded"}`}
       aria-pressed={active} tabIndex={day===focusDate?0:-1} disabled={day>today} onKeyDown={event=>move(event,day,weekly)} onClick={()=>setSelected(day)}>
-      {!weekly && Number(day.slice(-2))}
+      <span aria-hidden="true">{!weekly && Number(day.slice(-2))}</span>
     </button>;
   }
 
-  return <section className="gym-card gym-attendance-space" aria-labelledby="gym-attendance-title">
-    <div className="flex items-center justify-between gap-2 flex-wrap"><h2 id="gym-attendance-title">Gym attendance</h2><span className="text-sm text-zinc-400">{monthlyVisits} {monthlyVisits===1?"visit":"visits"} in {first.toLocaleDateString(undefined,{month:"long"})}</span></div>
+  return <section className={`gym-card gym-attendance-space${compact?" gym-attendance-compact":""}`} aria-labelledby={titleId}>
+    <div className="flex items-center justify-between gap-2 flex-wrap"><h2 id={titleId}>Gym attendance</h2><span className="text-sm text-zinc-400">{monthlyVisits} {monthlyVisits===1?"visit":"visits"} in {first.toLocaleDateString(undefined,{month:"long"})}</span></div>
     <div className="gym-attendance-controls">
       <button type="button" aria-label="Previous month" className="gym-secondary" onClick={()=>changeMonth(-1)}>‹</button>
       <h3 aria-live="polite">{first.toLocaleDateString(undefined,{month:"long",year:"numeric"})}</h3>
@@ -64,12 +65,12 @@ export default function GymAttendance({visits,workouts,onMark}: {
       {Array.from({length:mondayOffset(first)},(_,index)=><span key={index} aria-hidden="true"/>)}
       {monthDays.map(day=>square(day))}
     </div>
-    <div className="gym-attendance-desktop"><p className="text-xs text-zinc-400 mb-2">26 weeks ending in {last.toLocaleDateString(undefined,{month:"long",year:"numeric"})}</p>
+    {!compact && <div className="gym-attendance-desktop"><p className="text-xs text-zinc-400 mb-2">26 weeks ending in {last.toLocaleDateString(undefined,{month:"long",year:"numeric"})}</p>
       <div className="gym-attendance-heatmap" role="group" aria-label="Weekly gym visits">{heatmap.map(day=>square(day,true))}</div>
-    </div>
+    </div>}
     <div className="gym-attendance-legend text-xs text-zinc-400"><span><i data-visited="true"/> Gym visit</span><span><i/> No visit recorded</span></div>
     <div className="gym-attendance-details">
-      <div><p className="font-semibold">{dateLabel(selected)}</p><p className="text-sm text-zinc-400">{selectedWorkouts.length? selectedWorkouts.map(workout=>workout.title).join(" · ") : "No workouts logged"}</p></div>
+      <div><p className="font-semibold">{dateLabel(selected)}</p><p className="text-sm text-zinc-400">{visits.has(selected)?"Gym visit recorded":"No visit recorded"}</p>{selectedWorkouts && <p className="text-sm text-zinc-400">{selectedWorkouts.length? selectedWorkouts.map(workout=>workout.title).join(" · ") : "No workouts logged"}</p>}</div>
       <button type="button" className={visits.has(selected)?"gym-secondary":"gym-primary"} onClick={()=>onMark(selected,!visits.has(selected))}>{visits.has(selected)?"Clear gym visit":"Mark gym visit"}</button>
     </div>
   </section>;

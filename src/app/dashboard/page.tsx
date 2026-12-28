@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useAccountProfile } from "@/components/AccountProfile";
+import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import InstallRepmark from "@/components/InstallRepmark";
 import { AnimatedNumber, LoadingDots } from "@/components/MotionEffects";
 import { useSession } from "@supabase/auth-helpers-react";
@@ -18,6 +19,9 @@ const exerciseNames: Record<string, string> = {
 export default function DashboardPage() {
   const session = useSession();
   const {profile}=useAccountProfile();
+  const {visits,mark} = useAttendance();
+  const today = localDate();
+  const visitedToday = visits.has(today);
   const [history, setHistory] = useState<ExerciseRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -66,6 +70,11 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       <div><div className="text-xs font-semibold text-zinc-400 mb-2">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div><h1 className="gym-title">Welcome back, {name}.</h1><p className="gym-subtitle">Here&apos;s your training progress.</p></div>
+      <section className="gym-card gym-attendance-check-in" aria-label="Today's gym attendance">
+        <div><h2>Gym attendance today</h2><p className="gym-subtitle" role="status">{visitedToday ? "Visit recorded" : "No visit recorded today"}</p></div>
+        <button type="button" className={visitedToday?"gym-secondary":"gym-primary"} onClick={()=>mark(today,!visitedToday)}>{visitedToday?"Clear today's visit":"Mark today's visit"}</button>
+        <AttendanceSyncStatus/>
+      </section>
       <section className="gym-card gym-hero"><div className="max-w-md"><h2 className="!text-3xl">Ready for your next workout?</h2><p className="text-zinc-300 mt-2 mb-5">Log sets, reps, weight and time in your daily workout history.</p><div className="flex flex-wrap gap-2"><Link className="gym-primary" href="/workouts">{logSummary?.draft ? "Resume workout →" : "Log workout →"}</Link><Link className="gym-secondary" href="/form-coach">Open Form Trainer</Link></div><InstallRepmark/>{!!logSummary?.today && <p className="mt-3 text-sm text-zinc-400">{logSummary.today} {logSummary.today===1?"workout":"workouts"} logged today on this device</p>}</div></section>
       {error && <div role="alert" className="gym-error flex justify-between items-center gap-3">{error}<button className="gym-secondary" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
       <section className="gym-dashboard-stats grid grid-cols-3 gap-2 sm:gap-3">

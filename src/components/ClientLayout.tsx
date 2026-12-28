@@ -12,6 +12,7 @@ import { workoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
 import ProfileCard, { AvatarPhoto } from "@/components/ProfileCard";
 import { useAccountProfile } from "@/components/AccountProfile";
 import ThemeToggle from "@/components/ThemeToggle";
+import AttendanceProvider from "@/components/AttendanceProvider";
 
 const navigation = [
   { href: "/dashboard", label: "Dashboard", symbol: "▦" },
@@ -57,7 +58,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
 
   if (isPublic) return <main key={pathname} className="gym-app min-h-screen gym-page-enter">{children}</main>;
 
-  return (
+  return <AttendanceProvider key={user?.id ?? "signed-out"} userId={user?.id}>
     <div className="gym-app min-h-screen">
       <aside className={`gym-sidebar ${collapsed ? "gym-sidebar-collapsed" : ""}`}>
         <Link href="/dashboard" className="gym-brand" aria-label="Repmark dashboard"><RepmarkBrand mark className="gym-mark gym-brand-compact w-9"/><span className="gym-sidebar-label gym-brand-expanded"><RepmarkBrand className="w-44"/></span></Link>
@@ -76,5 +77,5 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
       <nav className="gym-mobile-nav" aria-label="Mobile navigation">{navigation.map(item => <Link key={item.href} href={item.href} aria-label={item.label} aria-current={pathname===item.href ? "page" : undefined} className={pathname === item.href ? "active" : ""}><span aria-hidden="true">{item.symbol}</span><span>{item.href==="/workouts" ? "Workouts" : item.href==="/form-coach" ? "Form" : item.href==="/coach" ? "Coach" : item.label}</span></Link>)}</nav>
       <AnimatePresence>{profileOpen && session && <ProfileCard key={session.user.id} onClose={() => setProfileOpen(false)} onSignOut={logout}/>}</AnimatePresence>
     </div>
-  );
+  </AttendanceProvider>;
 }

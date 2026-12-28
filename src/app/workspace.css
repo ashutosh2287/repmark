@@ -17,14 +17,17 @@
 .gym-history-workout { padding:12px 0 12px 14px; border-top:1px solid var(--history-line); }
 .gym-history-workout summary { cursor:pointer; padding-block:6px; }
 .gym-attendance-space { min-width:0; display:grid; gap:16px; }
-.gym-attendance-controls { display:flex; align-items:center; gap:12px; justify-content:space-between; max-width:26rem; }
+.gym-attendance-check-in { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.gym-attendance-check-in > .flex { flex-basis:100%; }
+.gym-attendance-controls { display:flex; align-items:center; gap:8px; justify-content:space-between; max-width:18rem; }
 .gym-attendance-controls button { min-width:44px; font-size:20px; }
 .gym-attendance-controls h3 { text-align:center; font-weight:700; }
-.gym-attendance-month { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); max-width:26rem; gap:4px; }
+.gym-attendance-month { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); max-width:18rem; gap:2px; }
 .gym-attendance-weekday { text-align:center; font-size:11px; }
-.gym-attendance-square { min-width:0; aspect-ratio:1; border:1px solid var(--history-line); font-size:12px; border-radius:5px; }
-.gym-attendance-square[data-visited="true"], .gym-attendance-legend i[data-visited="true"] { background:#f97316; color:#17120e; border-color:#f97316; }
-.gym-attendance-square[aria-pressed="true"] { outline:2px solid #fb923c; outline-offset:1px; }
+.gym-attendance-square { min-width:0; aspect-ratio:1; display:grid; place-items:center; font-size:11px; }
+.gym-attendance-square > span { display:grid; place-items:center; width:min(26px,90%); aspect-ratio:1; border:1px solid var(--history-line); border-radius:4px; }
+.gym-attendance-square[data-visited="true"] > span, .gym-attendance-legend i[data-visited="true"] { background:#f97316; color:#17120e; border-color:#f97316; }
+.gym-attendance-square[aria-pressed="true"] > span { outline:2px solid #fb923c; outline-offset:1px; }
 .gym-attendance-square:disabled { opacity:.32; cursor:default; }
 .gym-attendance-legend,.gym-attendance-details { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
 .gym-attendance-details { justify-content:space-between; overflow-wrap:anywhere; }
@@ -32,9 +35,9 @@
 .gym-attendance-legend i { display:block; width:12px; height:12px; border:1px solid var(--history-line); border-radius:3px; }
 .gym-attendance-desktop { display:none; }
 @media (min-width:1050px) {
-  .gym-attendance-month { display:none; }
+  .gym-attendance-space:not(.gym-attendance-compact) .gym-attendance-month { display:none; }
   .gym-attendance-desktop { display:block; }
-  .gym-attendance-heatmap { max-width:44rem; display:grid; grid-auto-flow:column; grid-template-columns:repeat(26,minmax(0,1fr)); grid-template-rows:repeat(7,auto); gap:4px; }
+  .gym-attendance-heatmap { max-width:32rem; display:grid; grid-auto-flow:column; grid-template-columns:repeat(26,minmax(0,1fr)); grid-template-rows:repeat(7,auto); gap:3px; }
 }
 .gym-account-photo { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .gym-profile-header, .gym-profile-identity, .gym-inline-actions { display: flex; align-items: center; gap: 12px; }
