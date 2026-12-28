@@ -421,8 +421,9 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         {resting!==null && <p className="font-semibold tabular-nums">Rest · {formatTime(resting)}{(draft.restTarget??90)>0 && (resting>=(draft.restTarget??90)*1000 ? " · Target reached" : " / "+formatTime((draft.restTarget??90)*1000))}{paused && " · Paused"}</p>}
         <AnimatePresence initial={false}>
           {draft.workout.exercises.map(ex=> <motion.div key={ex.id} className="rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
-            <div className="flex gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
+            <div className="flex flex-wrap gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
               <button className="gym-secondary shrink-0" aria-label={`Remove ${ex.name}`} onClick={()=>edit(w=>({...w,exercises:w.exercises.filter(item=>item.id!==ex.id)}))}>Remove</button></div>
+            <ExerciseNameEditor exercise={ex} onApply={(name,bodyPart)=>changeExercise(ex.id,current=>({...current,name,bodyPart}))}/>
             {!exerciseBodyPart({name:ex.name}) && <label className="gym-field max-w-56">Body part · optional
               <AnimatedSelect label={`Body part for ${ex.name}`} value={ex.bodyPart??""} onValueChange={value=>changeExercise(ex.id,current=>({...current,bodyPart:(value || undefined) as ExerciseCategory | undefined}))}>
                 <option value="">Unassigned</option>{exerciseCategories.map(part=><option key={part} value={part}>{part}</option>)}
@@ -458,7 +459,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </div>
         <div className="flex flex-wrap gap-2"><button className="gym-secondary" disabled={!exerciseName.trim()} onClick={()=>addExercise()}>Add exercise</button>
           {recent && <button className="gym-secondary" onClick={()=>addExercise(true)}>Copy previous sets</button>}
-          <button className="gym-primary" disabled={busy} onClick={()=>void save()}>{draft.workout.kind==="routine" ? "Save routine" : "Finish workout"}</button>
+          <button className="gym-primary" disabled={busy} onClick={()=>void save()}>{draft.workout.kind==="routine" ? "Save routine" : records.some(row=>row.workout.id===draft.workout.id) ? "Save changes" : "Finish workout"}</button>
         </div>
       </section> : <>
         <nav aria-label="Workout log views" className="gym-workout-tabs">{(["Today","History","Routines","Progress"] as const).map(view=>
@@ -539,6 +540,31 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </section>}
       </>}
     </>}
+  </div>;
+}
+
+function ExerciseNameEditor({exercise,onApply}:{
+  exercise:WorkoutExercise;
+  onApply:(name:string,bodyPart:WorkoutExercise["bodyPart"])=>void;
+}) {
+  const [query,setQuery]=useState<string|null>(null);
+  if (query===null) return <button type="button" className="gym-secondary" onClick={()=>setQuery("")}>Change exercise</button>;
+  const match=exerciseCatalog.find(entry=>exerciseNameKey(entry.name)===exerciseNameKey(query));
+  const name=match?.name ?? query.trim();
+  return <div className="space-y-2">
+    <label className="gym-field" htmlFor={`replace-${exercise.id}`}>Replace {exercise.name}
+      <AnimatedSelect id={`replace-${exercise.id}`} label={`Replacement for ${exercise.name}`} editable
+        maxLength={100} value={query} onValueChange={setQuery} searchRank={exerciseSearchRank}
+        emptyMessage="Apply this name to use a custom exercise.">
+        {exerciseCatalog.map(entry=><option key={entry.name} value={entry.name}>{entry.name}</option>)}
+      </AnimatedSelect>
+    </label>
+    <p className="gym-subtitle">Your logged sets and tracking format carry over.</p>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="gym-primary" disabled={!name || name===exercise.name}
+        onClick={()=>{onApply(name,exerciseBodyPart({name}) ?? exercise.bodyPart);setQuery(null);}}>Apply change</button>
+      <button type="button" className="gym-secondary" onClick={()=>setQuery(null)}>Cancel</button>
+    </div>
   </div>;
 }
 
