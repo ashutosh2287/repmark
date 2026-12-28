@@ -9,6 +9,9 @@ const setSchema = z.object({
   loadKg: numeric(0, 1500).nullable(),
   seconds: z.number().int().min(1).max(86400).nullable(),
   done: z.boolean(),
+  startMs: z.number().int().nonnegative().optional(),
+  endMs: z.number().int().nonnegative().optional(),
+  previousSet: z.uuid().optional(),
   warmup: z.literal(true).optional(),
   side: z.enum(["left", "right"]).optional(),
 });
@@ -27,6 +30,7 @@ export const workoutSchema = z.object({
   timeZone: z.string().min(1).max(100),
   title: z.string().trim().min(1).max(100),
   notes: z.string().max(2000),
+  durationMs: z.number().int().nonnegative().optional(),
   minutes: z.number().int().min(0).max(1440),
   exercises: z.array(exerciseSchema).min(1).max(50),
 }).superRefine((entry,ctx) => {

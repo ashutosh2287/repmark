@@ -5,11 +5,12 @@ import type { WorkoutExercise } from "./workout-log";
 type ExerciseMode = WorkoutExercise["mode"];
 type CatalogEntry = { name: string; mode: ExerciseMode; category: ExerciseCategory; perSide: boolean };
 
-export const exerciseCategories = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Forearms", "Legs", "Glutes", "Core", "Full body", "Cardio"] as const;
+export const exerciseCategories = ["Neck", "Chest", "Back", "Shoulders", "Biceps", "Triceps", "Forearms", "Legs", "Glutes", "Core", "Full body", "Cardio"] as const;
 export type ExerciseCategory = typeof exerciseCategories[number];
 type ExerciseGroup = { category: ExerciseCategory; mode: ExerciseMode; names: string[]; perSide?: boolean };
 
 const groups: ExerciseGroup[] = [
+  {category:"Neck",mode:"weighted",names:["Neck curl","Neck extension"]},
   {category:"Chest",mode:"weighted",names:["Bench press","Incline barbell bench press","Decline barbell bench press","Close-grip bench press","Dumbbell bench press","Incline dumbbell press","Decline dumbbell press","Dumbbell floor press","Dumbbell fly","Incline dumbbell fly","Cable chest fly","Low-to-high cable fly","High-to-low cable fly","Pec deck fly","Machine chest press","Incline machine chest press","Smith machine bench press","Smith machine incline press","Weighted push-up","Weighted dip"]},
   {category:"Chest",mode:"weighted",perSide:true,names:["Single-arm dumbbell bench press","Single-arm dumbbell incline press","Single-arm dumbbell floor press","Single-arm cable chest press","Single-arm cable chest fly","Single-arm machine chest press"]},
   {category:"Chest",mode:"bodyweight",names:["Push-up","Incline push-up","Decline push-up","Knee push-up","Diamond push-up","Wide-grip push-up","Dip","Chest dip"]},
@@ -61,11 +62,11 @@ export const exerciseCatalog: CatalogEntry[] = groups.flatMap(({category, mode, 
 ).sort((a,b) => a.name.localeCompare(b.name));
 
 export function exerciseNameKey(name: string) {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+  return name.toLowerCase().replace(/neck curt/g, "neck curl").replace(/[^a-z0-9]/g, "").replace(/s$/, "");
 }
 
 function searchName(text: string) {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  return text.toLowerCase().replace(/neck curt/g, "neck curl").replace(/calf raises/g, "calf raise").replace(/[^a-z0-9]+/g, " ").trim()
     .replace(/\b(?:one|1) arm\b/g, "single arm").replace(/\b(?:double|2) arm\b/g, "two arm")
     .replace(/\b(push|pull|chin)ups?\b/g, "$1 up").replace(/\bpull ?downs?\b/g, "pull down")
     .replace(/\b(ups|dips|rows|curls|presses)\b/g, word => word === "presses" ? "press" : word.slice(0, -1));

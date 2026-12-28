@@ -55,6 +55,14 @@ export default function DashboardPage() {
     return () => controller.abort();
   }, [token, refresh]);
 
+  async function discardWorkout() {
+    if (!userId || !window.confirm("Discard the unfinished workout on this device?")) return;
+    try {
+      await workoutStorage(userId,"discardDraft");
+      setLogSummary(summary=>summary && {...summary,draft:false});
+    } catch { setError("Could not discard the workout. Please try again."); }
+  }
+
   const totalReps = history.reduce((sum, item) => sum + item.reps, 0);
   const totalMinutes = Math.round(history.reduce((sum, item) => sum + item.duration, 0) / 60);
   const days = Array.from({ length: 7 }, (_, index) => {
@@ -75,7 +83,7 @@ export default function DashboardPage() {
         <button type="button" className={visitedToday?"gym-secondary":"gym-primary"} onClick={()=>mark(today,!visitedToday)}>{visitedToday?"Clear today's visit":"Mark today's visit"}</button>
         <AttendanceSyncStatus/>
       </section>
-      <section className="gym-card gym-hero"><div className="max-w-md"><h2 className="!text-3xl">Ready for your next workout?</h2><p className="text-zinc-300 mt-2 mb-5">Log sets, reps, weight and time in your daily workout history.</p><div className="flex flex-wrap gap-2"><Link className="gym-primary" href="/workouts">{logSummary?.draft ? "Resume workout →" : "Log workout →"}</Link><Link className="gym-secondary" href="/form-coach">Open Form Trainer</Link></div><InstallRepmark/>{!!logSummary?.today && <p className="mt-3 text-sm text-zinc-400">{logSummary.today} {logSummary.today===1?"workout":"workouts"} logged today on this device</p>}</div></section>
+      <section className="gym-card gym-hero"><div className="max-w-md"><h2 className="!text-3xl">Ready for your next workout?</h2><p className="text-zinc-300 mt-2 mb-5">Log sets, reps, weight and time in your daily workout history.</p><div className="flex flex-wrap gap-2"><Link className="gym-primary" href="/workouts">{logSummary?.draft ? "Resume workout →" : "Log workout →"}</Link>{logSummary?.draft && <button className="gym-secondary" onClick={discardWorkout}>Discard workout</button>}<Link className="gym-secondary" href="/form-coach">Open Form Trainer</Link></div><InstallRepmark/>{!!logSummary?.today && <p className="mt-3 text-sm text-zinc-400">{logSummary.today} {logSummary.today===1?"workout":"workouts"} logged today on this device</p>}</div></section>
       {error && <div role="alert" className="gym-error flex justify-between items-center gap-3">{error}<button className="gym-secondary" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
       <section className="gym-dashboard-stats grid grid-cols-3 gap-2 sm:gap-3">
         {[["Recorded sessions", history.length, "Sessions saved"], ["Total reps", totalReps, "Reps recorded"], ["Active minutes", totalMinutes, "Minutes trained"]].map(([label, value, detail]) => <div key={label} className="gym-card"><p className="text-sm text-zinc-400">{label}</p><p className="gym-metric mt-3">{loading ? <span className="text-zinc-500"><LoadingDots label="Loading statistic" /></span> : <AnimatedNumber value={Number(value)} />}</p><p className="text-xs mt-2 text-zinc-500">{detail}</p></div>)}

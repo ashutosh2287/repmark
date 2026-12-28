@@ -1,5 +1,6 @@
 "use client";
 
+import { elapsed, pause, formatTime, workoutDuration, exerciseTimes, repeatSet } from "@/lib/workout-timing";
 import AnimatedSelect from "@/components/AnimatedSelect";
 import FavoriteButton from "@/components/FavoriteButton";
 import GymAttendance from "@/components/GymAttendance";
@@ -57,7 +58,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [perSide,setPerSide] = useState(false);
   const [unit,setUnit] = useState<"kg"|"lb">("kg");
   const [clock,setClock] = useState(Date.now);
-  const [restLength,setRestLength] = useState(90);
+  const [exitOpen,setExitOpen] = useState(false);
   const reducedMotion = useReducedMotion();
   const attendance = useAttendance();
   const favoritesKey = `repmark-favorites:${user}`;
@@ -150,12 +151,47 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     return ()=>window.removeEventListener("online",online);
   },[ready,sync]);
   useEffect(()=>{
-    if (!log.draft?.restUntil) return;
+    if (log.draft?.timer?.runningSince == null && log.stopwatch?.timer.runningSince == null) return;
+    setClock(Date.now());
     const id=window.setInterval(()=>setClock(Date.now()),250);
     return ()=>window.clearInterval(id);
-  },[log.draft?.restUntil]);
+  },[log.draft?.timer?.runningSince,log.stopwatch?.timer.runningSince]);
 
   const draft = log.draft;
+  const measured = draft?.timer ? elapsed(draft.timer,clock) : 0;
+  const paused = draft?.timer?.runningSince === null;
+  const allSets = draft?.workout.exercises.flatMap(ex=>ex.sets) ?? [];
+  const activeSet = allSets.find(set=>!set.done && set.startMs !== undefined);
+  const lastSet = allSets.find(set=>set.id===draft?.lastSet && set.done);
+  const watch = log.stopwatch ?? {timer:{accumulated:0,runningSince:null},laps:[]};
+  function discard() {
+    if (!window.confirm("Discard this unfinished draft?")) return;
+    void commit(state=>({...state,draft:null}));
+    setExitOpen(false);
+    setMessage("Draft discarded.");
+  }
+  function changeClock(action:"pause"|"resume"|"shelve") {
+    const now=Date.now();
+    setClock(now);
+    setExitOpen(false);
+    void commit(state=>{
+      const d=state.draft;
+      if (!d) return state;
+      const timer=d.timer && (action==="resume" ? {...d.timer,runningSince:d.timer.runningSince ?? now} : pause(d.timer,now));
+      return {...state,draft:{...d,timer,shelved:action==="shelve"}};
+    });
+  }
+  function stopwatch(action:"toggle"|"lap"|"reset") {
+    const now=Date.now();
+    setClock(now);
+    void commit(state=>{
+      const previous=state.stopwatch ?? {timer:{accumulated:0,runningSince:null},laps:[]};
+      const {timer,laps}=previous;
+      if(action==="lap") return {...state,stopwatch:{timer,laps:[...laps,elapsed(timer,now)]}};
+      if(action==="reset") return {...state,stopwatch:undefined};
+      return {...state,stopwatch:{laps,timer:timer.runningSince===null ? {...timer,runningSince:now} : pause(timer,now)}};
+    });
+  }
   const records = log.entries.filter(row=>row.pending!=="delete");
   const sessions = records.filter(row=>row.workout.kind==="session")
     .sort((a,b)=>b.workout.date.localeCompare(a.workout.date));
@@ -181,9 +217,13 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       id:crypto.randomUUID(),kind,date:pickedDate,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
       title:copy?.title ?? (kind==="routine" ? "My routine" : "Workout"),notes:copy?.notes ?? "",
       minutes:0,exercises:copy?.exercises.map(ex=>({...ex,id:crypto.randomUUID(),
-        sets:ex.sets.map(set=>({...set,id:crypto.randomUUID(),done:false}))})) ?? [],
+        sets:ex.sets.map(repeatSet)})) ?? [],
     };
-    void commit(state=>({...state,draft:{workout,version:update ? source?.version ?? 0 : 0,restUntil:0}}));
+    const now=Date.now();
+    setClock(now);
+    setExitOpen(false);
+    const timer=kind==="session" && !update && pickedDate===localDate() ? {accumulated:0,runningSince:now} : undefined;
+    void commit(state=>({...state,draft:{workout,timer,version:update ? source?.version ?? 0 : 0,restUntil:0}}));
   }
   function changeExercise(id:string,update:(ex:WorkoutExercise)=>WorkoutExercise) {
     edit(workout=>({...workout,exercises:workout.exercises.map(ex=>ex.id===id ? update(ex) : ex)}));
@@ -195,27 +235,49 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     changeExercise(exercise.id, ex=>{
       const added = sides.slice(0,Math.max(0,50-ex.sets.length)).map(side=>{
         const previous=ex.sets.findLast(set=>set.side===side && set.warmup===warmup);
-        return previous ? {...previous,id:crypto.randomUUID(),done:false} : blankSet(side,warmup);
+        return previous ? repeatSet(previous) : blankSet(side,warmup);
       });
       return {...ex,sets: warmup ? [...ex.sets.filter(set=>set.warmup),...added,...ex.sets.filter(set=>!set.warmup)] : [...ex.sets,...added]};
     });
   }
+  function startSet(ex:WorkoutExercise,set:WorkoutSet) {
+    if (!draft?.timer || paused || activeSet || set.done) return;
+    const now=Date.now();
+    setClock(now);
+    const startMs=elapsed(draft.timer,now);
+    setMessage("");
+    changeSet(ex.id,set.id,{startMs,previousSet:lastSet?.id});
+  }
   function toggleSet(exercise:WorkoutExercise,set:WorkoutSet) {
-    if (!set.done && (tracksTime(exercise.mode) ? !set.seconds : !set.reps)) {
+    if (!set.done && set.startMs===undefined && (tracksTime(exercise.mode) ? !set.seconds : !set.reps)) {
       setMessage(tracksTime(exercise.mode) ? "Enter seconds before marking this set done." : "Enter reps before marking this set done.");
       return;
     }
     setMessage("");
     const now=Date.now();
     setClock(now);
-    void commit(state=>state.draft ? {...state,draft:{...state.draft,
-      restUntil:set.done || !restLength ? 0 : now+restLength*1000,
-      workout:{...state.draft.workout,exercises:state.draft.workout.exercises.map(ex=>ex.id!==exercise.id ? ex :
-        {...ex,sets:ex.sets.map(row=>row.id===set.id ? {...row,done:!row.done} : row)})}}} : state);
+    if (paused || (activeSet && activeSet.id!==set.id)) return;
+    const endMs=draft?.timer ? elapsed(draft.timer,now) : undefined;
+    void commit(state=>{
+      const d=state.draft;
+      if (!d) return state;
+      const exercises=d.workout.exercises.map(ex=>({...ex,sets:ex.sets.map(row=>{
+        if(row.id===set.id) return {...row,done:!set.done,
+          seconds:!set.done && tracksTime(ex.mode) && row.seconds===null && row.startMs!==undefined && endMs!==undefined
+            ? Math.max(1,Math.round((endMs-row.startMs)/1000)) : row.seconds,
+          endMs:set.done ? undefined : endMs,
+          startMs:set.done ? undefined : row.startMs,previousSet:set.done ? undefined : row.previousSet};
+        if(set.done && row.previousSet===set.id) return {...row,previousSet:undefined};
+        return row;
+      })}));
+      return {...state,draft:{...d,lastSet:set.done ? (d.lastSet===set.id ? undefined : d.lastSet) : set.id,workout:{...d.workout,exercises}}};
+    });
   }
   async function save() {
     if (!draft || busy) return;
-    const workout = {...draft.workout,exercises:draft.workout.exercises.map(ex=>({...ex,
+    if (activeSet) return setMessage("Complete or remove the running set before finishing.");
+    const durationMs=draft.timer ? elapsed(draft.timer,Date.now()) : draft.workout.durationMs;
+    const workout = {...draft.workout,durationMs,minutes:durationMs===undefined ? draft.workout.minutes : Math.min(1440,Math.round(durationMs/60000)),exercises:draft.workout.exercises.map(ex=>({...ex,
       sets:ex.sets.filter(set=>draft.workout.kind==="routine" || set.done)})).filter(ex=>ex.sets.length)};
     if (!workout.exercises.length) return setMessage("Mark at least one valid set done before finishing.");
     const parsed = workoutSchema.safeParse(workout);
@@ -224,10 +286,10 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     const previous = current.current.entries.find(row=>row.workout.id===parsed.data.id);
     const entry:LocalWorkout = {workout:parsed.data,version:draft.version,pending:"save"};
     try {
-      await commit(state=>({draft:null,entries:[entry,...state.entries.filter(row=>row.workout.id!==entry.workout.id)]}));
+      await commit(state=>({...state,draft:null,entries:[entry,...state.entries.filter(row=>row.workout.id!==entry.workout.id)]}));
       setDate(entry.workout.date);
       setTab(entry.workout.kind==="routine" ? "Routines" : "Today");
-      setMessage(navigator.onLine ? "Saved on this device. Syncing to your account…" : "Saved on this device. Waiting for connection.");
+      setMessage((entry.workout.kind==="session" ? "Workout finished · "+workoutDuration(entry.workout)+". " : "")+(navigator.onLine ? "Saved on this device. Syncing to your account…" : "Saved on this device. Waiting for connection."));
       void sync();
     } catch {
       void commit(state=>({...state,draft,entries:[...state.entries.filter(row=>row.workout.id!==entry.workout.id),...(previous ? [previous] : [])]}));
@@ -242,7 +304,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       void sync();
     } catch { setMessage("Could not persist the deletion on this device."); }
   }
-  const rest = Math.max(0,Math.ceil(((draft?.restUntil ?? 0)-clock)/1000));
+  const resting = !activeSet && lastSet?.endMs !== undefined ? Math.max(0,measured-lastSet.endMs) : null;
   const options = new Map(sessions.flatMap(row=>row.workout.exercises.flatMap(ex=>{
     const key=exerciseKey(ex);
     const workSets=ex.sets.filter(set=>!set.warmup);
@@ -283,7 +345,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     if (!name) return;
     edit(workout=>({...workout,exercises:[...workout.exercises,{
       id:crypto.randomUUID(),name,mode,...(perSide ? {perSide:true} : {}),...(recent?.bodyPart ? {bodyPart:recent.bodyPart} : {}),
-      sets:copyLast && recent ? recent.sets.map(set=>({...set,id:crypto.randomUUID(),done:false})) : perSide ? [blankSet("left"),blankSet("right")] : [blankSet()],
+      sets:copyLast && recent ? recent.sets.map(repeatSet) : perSide ? [blankSet("left"),blankSet("right")] : [blankSet()],
     }]}));
     setExerciseName("");
     setPerSide(false);
@@ -291,10 +353,11 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
 
   function workoutDetails(row: LocalWorkout) {
     return <>
-      <ul className="gym-workout-exercises">{row.workout.exercises.map(ex=><li key={ex.id}>
+      <ul className="gym-workout-exercises">{row.workout.exercises.map(ex=>{const times=exerciseTimes(ex); return <li key={ex.id}>
         <strong>{ex.name}</strong>
-        <ul>{ex.sets.map((set,index)=><li key={set.id}>{setLabel(ex,set,index)} · {tracksTime(ex.mode) ? `${set.seconds} s` : `${set.reps} reps`}{tracksWeight(ex.mode)&&set.loadKg!==null ? ` · ${Number(set.loadKg.toFixed(2))} kg` : ""}</li>)}</ul>
-      </li>)}</ul>
+        <TimingSummary exercise={ex} times={times}/>
+        <ul>{ex.sets.map((set,index)=><li key={set.id}>{setLabel(ex,set,index)} · {tracksTime(ex.mode) ? `${set.seconds} s` : `${set.reps} reps`}{tracksWeight(ex.mode)&&set.loadKg!==null ? ` · ${Number(set.loadKg.toFixed(2))} kg` : ""}{set.startMs!==undefined && set.endMs!==undefined ? " · Set time "+formatTime(set.endMs-set.startMs) : row.workout.kind==="session" ? " · Time unrecorded" : ""}{times.rests.has(set.id) && " · Rest before "+formatTime(times.rests.get(set.id)!)}</li>)}</ul>
+      </li>})}</ul>
       {row.workout.notes && <p className="mt-3 whitespace-pre-wrap break-words">{row.workout.notes}</p>}
     </>;
   }
@@ -325,24 +388,37 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       {storageError && <p role="alert" className="gym-error">{storageError}</p>}
       {(tab==="Today" || tab==="History") && <AttendanceSyncStatus/>}
       {message && <p role="status" className="gym-card text-sm">{message}</p>}
-      {draft ? <section className="gym-card space-y-4">
+      <details className="gym-disclosure"><summary>Stopwatch · {formatTime(elapsed(watch.timer,clock))}</summary>
+        <div className="flex flex-wrap gap-2 py-2">
+          <button className="gym-secondary" onClick={()=>stopwatch("toggle")}>{watch.timer.runningSince===null?"Start stopwatch":"Pause stopwatch"}</button>
+          <button className="gym-secondary" disabled={watch.timer.runningSince===null} onClick={()=>stopwatch("lap")}>Lap</button>
+          <button className="gym-secondary" onClick={()=>stopwatch("reset")}>Reset stopwatch</button></div>
+        {!!watch.laps.length && <ol>{watch.laps.map((ms,i)=><li key={i}>Lap {i+1} · {formatTime(ms-(watch.laps[i-1]??0))} · Total {formatTime(ms)}</li>)}</ol>}
+      </details>
+      {draft?.shelved && <section className="gym-card flex flex-wrap gap-2"><button className="gym-primary" onClick={()=>changeClock("resume")}>Resume workout</button><button className="gym-secondary" onClick={discard}>Discard workout</button></section>}
+      {draft && !draft.shelved ? <section className="gym-card space-y-4">
         <div className="flex flex-wrap justify-between items-center gap-3"><h2>{draft.workout.kind==="routine" ? "Routine editor" : "Workout editor"}</h2>
-          <button className="gym-secondary" onClick={()=>{if(window.confirm("Discard this draft?")) void commit(s=>({...s,draft:null}));}}>Discard draft</button>
+          <button className="gym-secondary" onClick={()=>setExitOpen(true)}>Exit {draft.workout.kind==="routine"?"editor":"workout"}</button>
         </div>
+        {exitOpen && <div role="group" aria-label="Exit options" className="flex gap-2 flex-wrap">
+          <button className="gym-secondary" onClick={()=>changeClock("shelve")}>Save for later</button>
+          <button className="gym-secondary" onClick={discard}>Discard {draft.workout.kind==="routine"?"draft":"workout"}</button>
+          <button className="gym-secondary" onClick={()=>setExitOpen(false)}>Keep training</button></div>}
+        {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong className="text-xl tabular-nums">Workout · {formatTime(measured)}</strong>
+          <button className="gym-secondary" onClick={()=>changeClock(paused?"resume":"pause")}>{paused?"Resume workout":"Pause workout"}</button></div>}
         <details className="gym-workout-settings gym-disclosure"><summary>Workout details</summary><div className="space-y-4 pt-2">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="gym-field">Title<input maxLength={100} value={draft.workout.title} onChange={e=>edit(w=>({...w,title:e.target.value}))}/></label>
           {draft.workout.kind==="session" && <>
             <label className="gym-field">Workout date<input type="date" value={draft.workout.date} onChange={e=>edit(w=>({...w,date:e.target.value}))}/></label>
-            <label className="gym-field">Workout duration (minutes)<input type="number" min="0" max="1440" value={draft.workout.minutes} onChange={e=>edit(w=>({...w,minutes:Number(e.target.value)}))}/></label>
-            <label className="gym-field">Rest after a set (seconds)<input type="number" min="0" max="600" value={restLength} onChange={e=>setRestLength(Math.max(0,Math.min(600,Number(e.target.value))))}/></label>
+            <label className="gym-field">Workout duration (minutes)<input type="number" min="0" max="1440" readOnly={!!draft.timer} value={draft.timer?Math.round(measured/60000):draft.workout.minutes} onChange={e=>edit(w=>({...w,minutes:Number(e.target.value),durationMs:undefined}))}/></label>
+            <label className="gym-field">Rest after a set (seconds)<input type="number" min="0" max="600" value={draft.restTarget??90} onChange={e=>{const restTarget=Math.max(0,Math.min(600,Number(e.target.value)));void commit(s=>s.draft?{...s,draft:{...s.draft,restTarget}}:s);}}/></label>
           </>}
           <label className="gym-field">Weight unit<AnimatedSelect label="Weight unit" value={unit} onValueChange={selectedValue =>setUnit(selectedValue as typeof unit)}><option value="kg">kg</option><option value="lb">lb</option></AnimatedSelect></label>
         </div>
         <label className="gym-field">Notes<textarea maxLength={2000} value={draft.workout.notes} onChange={e=>edit(w=>({...w,notes:e.target.value}))}/></label>
         </div></details>
-        {rest>0 && <div className="flex items-center gap-3 text-orange-300"><span aria-label="Rest timer">{Math.floor(rest/60)}:{String(rest%60).padStart(2,"0")} rest</span>
-          <button className="gym-secondary" onClick={()=>void commit(s=>s.draft?{...s,draft:{...s.draft,restUntil:0}}:s)}>Skip rest</button></div>}
+        {resting!==null && <p className="font-semibold tabular-nums">Rest · {formatTime(resting)}{(draft.restTarget??90)>0 && (resting>=(draft.restTarget??90)*1000 ? " · Target reached" : " / "+formatTime((draft.restTarget??90)*1000))}{paused && " · Paused"}</p>}
         <AnimatePresence initial={false}>
           {draft.workout.exercises.map(ex=> <motion.div key={ex.id} className="rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
             <div className="flex gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
@@ -357,7 +433,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
               {tracksTime(ex.mode) ? <label className="gym-field flex-1 min-w-20">Seconds<input type="number" min="1" step="1" value={set.seconds??""} onChange={e=>changeSet(ex.id,set.id,{seconds:numeric(e.target.value)})}/></label>
                 : <label className="gym-field flex-1 min-w-16">Reps<input type="number" min="1" step="1" value={set.reps??""} onChange={e=>changeSet(ex.id,set.id,{reps:numeric(e.target.value)})}/></label>}
               {tracksWeight(ex.mode) && <label className="gym-field flex-1 min-w-20">{ex.name.toLowerCase().startsWith("weighted ")?"Added weight":"Weight"} ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
-              {draft.workout.kind==="session" && <button className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":"Mark done"}</button>}
+              {draft.timer && !set.done && !activeSet && <button className="gym-primary" disabled={paused} onClick={()=>startSet(ex,set)}>Start {set.warmup?"warm-up":"set"}</button>}
+              {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?"Done · "+formatTime(measured-set.startMs):"Mark done"}</button>}
               <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id)}))}>×</button>
             </div>)}
             <div className="flex flex-wrap gap-2">
@@ -437,7 +514,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             {historyDays.length ? <div className="gym-history-days">{historyDays.map(day=><details key={day.date} className="gym-history-day">
               <summary><strong>{formatDate(day.date)}, {day.date.slice(0,4)}</strong><span>{day.rows.length} {day.rows.length===1?"workout":"workouts"}</span><span className="gym-history-tags">{[...day.parts].join(" · ") || "No tagged working sets"}</span></summary>
               <div>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
-                <summary>{row.workout.title} · {row.workout.minutes} min{row.pending ? " · Pending sync" : ""}</summary>
+                <summary>{row.workout.title} · {workoutDuration(row.workout)}{row.pending ? " · Pending sync" : ""}</summary>
                 <div className="mt-2 flex gap-2 items-center"><FavoriteButton name={row.workout.title} pressed={favorites.workouts.includes(row.workout.id)} onToggle={()=>toggleFavorite("workouts",row.workout.id)}/><span className="text-sm text-zinc-400">{row.workout.exercises.length} exercises</span></div>
                 {workoutDetails(row)}{workoutActions(row)}
               </details>)}</div>
@@ -453,8 +530,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
               const {workout}=row;
               const sets=workout.exercises.reduce((count,exercise)=>count+exercise.sets.filter(set=>!set.warmup).length,0);
               return <tr key={workout.id}>
-                <td><details><summary><strong>{workout.title}</strong><span className="gym-table-compact">{formatDate(workout.date)} · {workout.minutes} min · {workout.exercises.length} exercises · {sets} work sets</span>{row.pending && <small className="block">Pending sync</small>}</summary>{workoutDetails(row)}{workoutActions(row)}</details></td>
-                <td className="gym-table-wide">{formatDate(workout.date)}</td><td className="gym-table-wide">{workout.minutes} min</td><td className="gym-table-wide">{workout.exercises.length}</td><td className="gym-table-wide">{sets}</td>
+                <td><details><summary><strong>{workout.title}</strong><span className="gym-table-compact">{formatDate(workout.date)} · {workoutDuration(workout)} · {workout.exercises.length} exercises · {sets} work sets</span>{row.pending && <small className="block">Pending sync</small>}</summary>{workoutDetails(row)}{workoutActions(row)}</details></td>
+                <td className="gym-table-wide">{formatDate(workout.date)}</td><td className="gym-table-wide">{workoutDuration(workout)}</td><td className="gym-table-wide">{workout.exercises.length}</td><td className="gym-table-wide">{sets}</td>
                 <td><FavoriteButton name={workout.title} pressed={favorites.workouts.includes(workout.id)} onToggle={()=>toggleFavorite("workouts",workout.id)}/></td>
               </tr>;
             })}</tbody>
@@ -463,4 +540,10 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       </>}
     </>}
   </div>;
+}
+
+function TimingSummary({exercise,times:t}:{exercise:WorkoutExercise;times:ReturnType<typeof exerciseTimes>}) {
+  if (!exercise.sets.some(set=>set.endMs!==undefined)) return null;
+
+  return <p className="text-sm">{t.partial && "Partial · "}Including warm-ups {formatTime(t.full)} · Regular sets with rest {formatTime(t.lifting+t.rest)} · Lifting {formatTime(t.lifting)} · Regular rest {formatTime(t.rest)}</p>;
 }
