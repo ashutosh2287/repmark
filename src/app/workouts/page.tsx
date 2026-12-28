@@ -4,12 +4,12 @@ import { elapsed, pause, formatTime, workoutDuration, exerciseTimes, repeatSet }
 import AnimatedSelect from "@/components/AnimatedSelect";
 import FavoriteButton from "@/components/FavoriteButton";
 import GymAttendance from "@/components/GymAttendance";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
 import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
 import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank, type ExerciseCategory } from "@/lib/exercise-catalog";
-import { exerciseBodyPart, groupWorkoutHistory } from "@/lib/workout-history";
+import { exerciseBodyPart, groupWorkoutHistory, movementKey, previousExerciseSessions, type PreviousExerciseSession } from "@/lib/workout-history";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import { emptyLog, workoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
 
@@ -214,7 +214,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     setMessage("");
     const copy = source?.workout;
     const workout: Workout = update && copy ? copy : {
-      id:crypto.randomUUID(),kind,date:pickedDate,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+      id:crypto.randomUUID(),kind,startedAt:new Date().toISOString(),date:pickedDate,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
       title:copy?.title ?? (kind==="routine" ? "My routine" : "Workout"),notes:copy?.notes ?? "",
       minutes:0,exercises:copy?.exercises.map(ex=>({...ex,id:crypto.randomUUID(),
         sets:ex.sets.map(repeatSet)})) ?? [],
@@ -284,7 +284,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     if (!parsed.success) return setMessage(parsed.error.issues[0].message);
     if (JSON.stringify(parsed.data).length>24000) return setMessage("Shorten the workout before saving.");
     const previous = current.current.entries.find(row=>row.workout.id===parsed.data.id);
-    const entry:LocalWorkout = {workout:parsed.data,version:draft.version,pending:"save"};
+    const entry:LocalWorkout = {workout:parsed.data,version:draft.version,createdAt:previous?.createdAt ?? new Date().toISOString(),pending:"save"};
     try {
       await commit(state=>({...state,draft:null,entries:[entry,...state.entries.filter(row=>row.workout.id!==entry.workout.id)]}));
       setDate(entry.workout.date);
@@ -331,7 +331,12 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const peak = Math.max(1,...trend.map(point=>point.total));
   const catalogMatch=exerciseCatalog.find(ex=>exerciseNameKey(ex.name)===exerciseNameKey(exerciseName));
   const canonicalName=catalogMatch?.name ?? exerciseName.trim();
-  const recent = sessions.flatMap(row=>row.workout.exercises).find(ex=>draft && exerciseKey(ex) === exerciseKey({mode,name:canonicalName,perSide}));
+  const draftId=draft?.workout.id, draftDate=draft?.workout.date, startedAt=draft?.workout.startedAt;
+  const historyIndex=useMemo(()=>draftId ? previousExerciseSessions(log.entries,draftId,draftDate,startedAt) : new Map<string,PreviousExerciseSession>(),
+    [log.entries,draftId,draftDate,startedAt]);
+  const previousBlocks=historyIndex.get(movementKey(canonicalName))?.exercises;
+  const recent=previousBlocks?.[0];
+  const copySets=previousBlocks?.every(ex=>ex.mode===mode && !!ex.perSide===perSide) ? previousBlocks.flatMap(ex=>ex.sets) : [];
   const catalogOptions=exerciseCatalog.filter(ex=>(category==="all" || ex.category===category) && (!favoriteExercises || favorites.exercises.includes(ex.name)));
 
   function chooseExerciseName(name:string) {
@@ -345,7 +350,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     if (!name) return;
     edit(workout=>({...workout,exercises:[...workout.exercises,{
       id:crypto.randomUUID(),name,mode,...(perSide ? {perSide:true} : {}),...(recent?.bodyPart ? {bodyPart:recent.bodyPart} : {}),
-      sets:copyLast && recent ? recent.sets.map(repeatSet) : perSide ? [blankSet("left"),blankSet("right")] : [blankSet()],
+      sets:copyLast && copySets.length ? copySets.map(repeatSet) : perSide ? [blankSet("left"),blankSet("right")] : [blankSet()],
     }]}));
     setExerciseName("");
     setPerSide(false);
@@ -423,6 +428,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           {draft.workout.exercises.map(ex=> <motion.div key={ex.id} className="rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
             <div className="flex flex-wrap gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
               <button className="gym-secondary shrink-0" aria-label={`Remove ${ex.name}`} onClick={()=>edit(w=>({...w,exercises:w.exercises.filter(item=>item.id!==ex.id)}))}>Remove</button></div>
+            {draft.workout.kind==="session" && <PreviousSets key={movementKey(ex.name)} history={historyIndex.get(movementKey(ex.name))}
+              started={!!draft.timer && ex.sets.some(set=>set.startMs!==undefined)} unit={unit}/>}
             <ExerciseNameEditor exercise={ex} onApply={(name,bodyPart)=>changeExercise(ex.id,current=>({...current,name,bodyPart}))}/>
             {!exerciseBodyPart({name:ex.name}) && <label className="gym-field max-w-56">Body part · optional
               <AnimatedSelect label={`Body part for ${ex.name}`} value={ex.bodyPart??""} onValueChange={value=>changeExercise(ex.id,current=>({...current,bodyPart:(value || undefined) as ExerciseCategory | undefined}))}>
@@ -458,7 +465,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           <label className="gym-field">Side tracking<AnimatedSelect label="Side tracking" value={perSide?"separate":"together"} onValueChange={value=>setPerSide(value==="separate")}><option value="together">Both together</option><option value="separate">Left and right separately</option></AnimatedSelect></label>
         </div>
         <div className="flex flex-wrap gap-2"><button className="gym-secondary" disabled={!exerciseName.trim()} onClick={()=>addExercise()}>Add exercise</button>
-          {recent && <button className="gym-secondary" onClick={()=>addExercise(true)}>Copy previous sets</button>}
+          {copySets.length>0 && copySets.length<=50 && <button className="gym-secondary" onClick={()=>addExercise(true)}>Copy previous sets</button>}
           <button className="gym-primary" disabled={busy} onClick={()=>void save()}>{draft.workout.kind==="routine" ? "Save routine" : records.some(row=>row.workout.id===draft.workout.id) ? "Save changes" : "Finish workout"}</button>
         </div>
       </section> : <>
@@ -540,6 +547,22 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </section>}
       </>}
     </>}
+  </div>;
+}
+
+function PreviousSets({history,started,unit}:{history?:PreviousExerciseSession;started:boolean;unit:"kg"|"lb"}) {
+  const [manual,setManual]=useState<boolean|null>(null);
+  const open=manual ?? started;
+  if (!history) return <p className="gym-subtitle">No previous session yet.</p>;
+  const workSets=history.exercises.reduce((total,ex)=>total+ex.sets.filter(set=>!set.warmup).length,0);
+  return <div className="rounded-lg border border-zinc-500/40">
+    <button type="button" className="w-full min-h-11 px-3 py-2 text-left text-sm font-semibold" aria-expanded={open}
+      onClick={()=>setManual(!open)}><span aria-hidden="true">{open?"▾":"▸"} </span>Last time · {formatDate(history.date)} · {workSets} working {workSets===1?"set":"sets"}</button>
+    {open && <ul className="space-y-1 px-3 pb-3 text-sm">{history.exercises.flatMap(ex=>ex.sets.map((set,i)=>
+      <li key={ex.id+set.id} className="flex flex-wrap justify-between gap-x-3">
+        <span>{setLabel(ex,set,i)}</span><span>{tracksWeight(ex.mode) && set.loadKg!=null && `${Number((unit==="kg"?set.loadKg:set.loadKg/.45359237).toFixed(2))} ${unit} × `}
+        {tracksTime(ex.mode)?`${set.seconds} s`:`${set.reps} reps`}</span>
+      </li>))}</ul>}
   </div>;
 }
 

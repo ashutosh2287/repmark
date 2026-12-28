@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { workoutSchema } from "@/lib/workout-log";
 
-const fields = "payload,version";
+const fields = "payload,version,created_at";
 const json = (body: unknown, status = 200) => Response.json(body, {
   status, headers: {"Cache-Control":"private, no-store"},
 });
@@ -31,7 +31,7 @@ async function handle(request: Request) {
     const {data,error} = await table.select(fields).eq("user_id",user.id)
       .order("workout_date",{ascending:false}).order("id").range(offset,offset+49);
     if (error) return dbError(error.code);
-    return json({items:data.map(row=>({workout:row.payload,version:row.version})),more:data.length===50});
+    return json({items:data.map(row=>({workout:row.payload,version:row.version,createdAt:row.created_at})),more:data.length===50});
   }
   if (request.method === "POST") {
     const parsed = workoutSchema.safeParse(await request.json().catch(()=>null));
@@ -41,7 +41,7 @@ async function handle(request: Request) {
     const {data,error} = await table.insert({
       user_id:user.id,id:workout.id,kind:workout.kind,workout_date:workout.date,payload:workout,
     }).select(fields).single();
-    if (!error) return json({workout:data.payload,version:data.version},201);
+    if (!error) return json({workout:data.payload,version:data.version,createdAt:data.created_at},201);
     if (error.code !== "23505") return dbError(error.code);
     const existing = await table.select(fields).eq("user_id",user.id).eq("id",workout.id).single();
     if (existing.error) return dbError(existing.error.code);
@@ -49,7 +49,7 @@ async function handle(request: Request) {
     if (!normalized.success || JSON.stringify(normalized.data) !== JSON.stringify(workout)) {
       return json({error:"A workout with that ID already exists."},409);
     }
-    return json({workout:normalized.data,version:existing.data.version});
+    return json({workout:normalized.data,version:existing.data.version,createdAt:existing.data.created_at});
   }
   const version = z.coerce.number().int().min(1).max(2147483646).safeParse(request.headers.get("if-match"));
   if (!z.uuid().safeParse(id).success || !version.success) return json({error:"A valid workout ID and version are required."},400);
@@ -77,12 +77,12 @@ async function handle(request: Request) {
     if (current.data?.version === version.data+1) {
       const saved = workoutSchema.safeParse(current.data.payload);
       if (saved.success && JSON.stringify(saved.data) === JSON.stringify(workout)) {
-        return json({workout:saved.data,version:current.data.version});
+        return json({workout:saved.data,version:current.data.version,createdAt:current.data.created_at});
       }
     }
     return json({error:"This workout changed elsewhere. Your local edit is still available."},412);
   }
-  return json({workout:data.payload,version:data.version});
+  return json({workout:data.payload,version:data.version,createdAt:data.created_at});
 }
 
 export const GET = handle;

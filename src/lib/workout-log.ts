@@ -27,6 +27,7 @@ export const workoutSchema = z.object({
   id: z.uuid(),
   kind: z.enum(["session", "routine"]),
   date: dateSchema,
+  startedAt: z.iso.datetime().optional(),
   timeZone: z.string().min(1).max(100),
   title: z.string().trim().min(1).max(100),
   notes: z.string().max(2000),
@@ -46,7 +47,7 @@ export const workoutSchema = z.object({
 export type Workout = z.infer<typeof workoutSchema>;
 export type WorkoutExercise = Workout["exercises"][number];
 export type WorkoutSet = WorkoutExercise["sets"][number];
-export type SavedWorkout = { workout: Workout; version: number };
+export type SavedWorkout = { workout: Workout; version: number; createdAt?: string };
 export const tracksTime = (mode:WorkoutExercise["mode"]) => mode === "timed" || mode === "weighted_timed";
 export const tracksWeight = (mode:WorkoutExercise["mode"]) => mode === "weighted" || mode === "weighted_timed";
 export function localDate(date = new Date()) {
