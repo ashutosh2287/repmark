@@ -215,8 +215,19 @@ export default function FormTrainer() {
     return () => clearInterval(timer);
   }, [status]);
 
+  // Snapshot the setup when Start is pressed. Camera, pose model and rep
+  // targets belong to that session and should not restart on other renders.
+  const cameraSetup=useRef<{
+    cameraFacing:typeof cameraFacing; modelQuality:typeof modelQuality;
+    calibrations:typeof calibrations; targetReps:number; targetSets:number;
+    previewArmTracking:boolean; finishSet:()=>void; endSession:()=>void;
+  }>(null);
+
   useEffect(() => {
-    if (!running) return;
+    const element=video.current;
+    const setup=cameraSetup.current;
+    if (!running || !element || !setup) return;
+    const {cameraFacing,modelQuality,calibrations,targetReps,targetSets,previewArmTracking,finishSet,endSession}=setup;
     let disposed = false;
     let stream: MediaStream | undefined;
     let detector: PoseDetector | undefined;
@@ -237,9 +248,9 @@ export default function FormTrainer() {
 
     function draw(pose?: Pose) {
       const ctx = canvas.current?.getContext("2d");
-      if (!ctx || !video.current) return;
-      ctx.canvas.width = video.current.videoWidth;
-      ctx.canvas.height = video.current.videoHeight;
+      if (!ctx) return;
+      ctx.canvas.width = element.videoWidth;
+      ctx.canvas.height = element.videoHeight;
       ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       if (!pose) return;
       ctx.strokeStyle = "#fb923c";
@@ -265,9 +276,9 @@ export default function FormTrainer() {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access requires a supported browser.");
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: cameraFacing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
-        if (disposed || !video.current) { stream.getTracks().forEach(track => track.stop()); return; }
-        video.current.srcObject = stream;
-        await video.current.play();
+        if (disposed) { stream.getTracks().forEach(track => track.stop()); return; }
+        element.srcObject = stream;
+        await element.play();
         const tf = await import("@tensorflow/tfjs");
         const poseDetection = await import("@tensorflow-models/pose-detection");
         if (!await tf.setBackend("webgl").catch(() => false)) await tf.setBackend("cpu");
@@ -292,12 +303,12 @@ export default function FormTrainer() {
         setFeedback(autoPending.current?"Perform one of your learned exercises to identify it.":"Move into the camera frame.");
 
         async function infer(timestamp: number) {
-          if (disposed || !detector || !video.current) return;
-          if (timestamp - lastFrame < 33 || video.current.readyState < 2 || video.current.currentTime === lastVideoTime) { frame = requestAnimationFrame(infer); return; }
+          if (disposed || !detector) return;
+          if (timestamp - lastFrame < 33 || element.readyState < 2 || element.currentTime === lastVideoTime) { frame = requestAnimationFrame(infer); return; }
           lastFrame = timestamp;
-          lastVideoTime = video.current.currentTime;
+          lastVideoTime = element.currentTime;
           try {
-            const poses = await detector.estimatePoses(video.current);
+            const poses = await detector.estimatePoses(element);
             if (disposed) return;
             const pose = poses[0];
             draw(pose);
@@ -450,11 +461,12 @@ export default function FormTrainer() {
       stream?.getTracks().forEach(track => track.stop());
       detector?.dispose();
       if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
-      if (video.current) video.current.srcObject = null;
+      element.srcObject = null;
     };
   }, [running]);
 
   function begin() {
+    cameraSetup.current={cameraFacing,modelQuality,calibrations,targetReps,targetSets,previewArmTracking,finishSet,endSession};
     setCandidateMessage("");
     setReps(0); setSeconds(0); setAngle(null); setBodyAngle(null); setConfidence(null); setError(""); setSaved(false);
     activeExercise.current=exercise;
@@ -514,7 +526,7 @@ export default function FormTrainer() {
           <div className="grid grid-cols-2 gap-3 mt-4"><div className="rounded-lg bg-zinc-900 p-3"><p className="text-xs text-zinc-400">Completed sets</p><p className="text-xl font-bold">{completedSets} / {sessionTargetSets}</p></div><div className="rounded-lg bg-zinc-900 p-3"><p className="text-xs text-zinc-400">Current set</p><p className="text-xl font-bold">{currentSetReps} / {sessionTargetReps}</p></div></div>
           {sets.length > 0 && <p className="text-xs text-zinc-400 mt-3">{sets.map((count,index)=>"Set "+(index+1)+": "+count+" reps").join(" · ")}</p>}
           {status === "active" && (paused ? <div className="mt-4 space-y-2"><p className="text-orange-300 font-semibold">{completedSets >= targetSets ? "Set goal reached" : "Rest · "+formatTime(restRemaining)}</p><button className="gym-primary w-full" onClick={resumeSet}>Start next set</button></div> : <button className="gym-secondary mt-4 w-full" disabled={!currentSetReps} onClick={finishSet}>Finish current set</button>)}<div className="grid grid-cols-2 gap-2 sm:gap-4 mt-4"><div><p className="text-zinc-400 text-xs">Reps</p><p className="gym-metric"><span key={reps} className="gym-rep-pop">{reps}</span></p></div><div><p className="text-zinc-400 text-xs">Duration</p><p className="gym-metric">{formatTime(seconds)}</p></div><div><p className="text-zinc-400 text-xs">Joint angle</p><p className="text-xl font-bold">{angle === null ? "—" : angle+"°"}</p></div><div><p className="text-zinc-400 text-xs">Tracking confidence</p><p className="text-xl font-bold">{confidence === null ? "—" : confidence+"%"}</p></div></div></section>
-        <section className="gym-card"><h2>Live feedback</h2><p className="mt-3 text-sm text-orange-300" role="status">{feedback}</p>{saved && <div role="status" className="gym-feedback-enter mt-3 rounded-lg border border-emerald-700 bg-emerald-950/40 p-3 text-sm text-emerald-300">✓ Session saved to your dashboard</div>}{(running ? activeExercise.current : exercise) === "pushup" && <div className="rounded-lg bg-zinc-900 p-3 mt-3"><p className="text-xs text-zinc-400">Shoulder–hip–ankle angle</p><p className="font-bold">{bodyAngle === null ? "—" : Math.round(bodyAngle) + "°"}</p><p className="text-xs text-zinc-400">{bodyAngle === null ? "Full side view required for body alignment." : bodyAngle < 155 ? "Body line appears bent. Check your alignment." : "Body line appears approximately straight."}</p></div>}{cue && <p className="text-orange-300 text-sm mt-3" role="status">{cue}</p>}<p className="text-xs text-zinc-400 mt-3">Rep thresholds: bend ≤ {running ? effectiveThresholds.current.low : (calibrations[exercise]?.low??selected.low)}° · extend ≥ {running ? effectiveThresholds.current.high : (calibrations[exercise]?.high??selected.high)}°.</p><p className="text-xs text-zinc-500 mt-4">Angles are 2D estimates. Keep the camera side-on to reduce perspective error.</p></section>
+        <section className="gym-card"><h2>Live feedback</h2><p className="mt-3 text-sm text-orange-300" role="status">{feedback}</p>{saved && <div role="status" className="gym-feedback-enter mt-3 rounded-lg border border-emerald-700 bg-emerald-950/40 p-3 text-sm text-emerald-300">✓ Session saved to your dashboard</div>}{(running ? activeExercise.current : exercise) === "pushup" && <div className="rounded-lg bg-zinc-900 p-3 mt-3"><p className="text-xs text-zinc-400">Shoulder–hip–ankle angle</p><p className="font-bold">{bodyAngle === null ? "—" : Math.round(bodyAngle) + "°"}</p><p className="text-xs text-zinc-400">{bodyAngle === null ? "Full side view required for body alignment." : bodyAngle < 155 ? "Body line appears bent. Check your alignment." : "Body line appears approximately straight."}</p></div>}{cue && <p className="text-orange-300 text-sm mt-3" role="status">{cue}</p>}<p className="text-xs text-zinc-400 mt-3">Rep thresholds: bend ≤ {running ? effectiveThresholds.current.low : (calibrations[exercise]?.low??selected.low)}° · extend ≥ {running ? effectiveThresholds.current.high : (calibrations[exercise]?.high??selected.high)}°.</p><p className="text-xs text-zinc-400 mt-4">Angles are 2D estimates. Keep the camera side-on to reduce perspective error.</p></section>
       </div>
     </div>
     <section className="gym-card space-y-4"><h2>Personal calibration &amp; exercise learning</h2>
@@ -525,7 +537,7 @@ export default function FormTrainer() {
       <button className="gym-secondary" disabled={!examples.length} onClick={exportLearning}>Export training data and model</button>
       <p className="text-sm text-zinc-400">{model.length} learned exercises. At least three examples per exercise and two exercise classes are required. Recognition uses normalized motion features and a trained prototype classifier. Uncertain movements remain unclassified.</p>
       {learningMessage&&<p className="text-sm text-orange-300" role="status">{learningMessage}</p>}
-      <p className="text-xs text-zinc-500">Calibration, labeled motion features and ratings are stored in this browser for your account. Camera video is processed locally.</p>
+      <p className="text-xs text-zinc-400">Calibration, labeled motion features and ratings are stored in this browser for your account. Camera video is processed locally.</p>
     </section>
     <section className="gym-card space-y-4"><h2>Form rating history</h2><label className="gym-field">Exercise<AnimatedSelect label="Exercise" value={historyExercise} onValueChange={selectedValue =>setHistoryExercise(selectedValue as Exercise)}>{Object.entries(exercises).map(([id,config])=><option key={id} value={id}>{config.label}</option>)}</AnimatedSelect></label>
       {history.filter(item=>item.exercise===historyExercise).length===0?<p className="text-sm text-zinc-400">Save a rated workout to see your progress here.</p>:<div className="space-y-3">{history.filter(item=>item.exercise===historyExercise).slice(-12).reverse().map((item)=><div key={item.date} className="grid grid-cols-[80px_1fr_55px] items-center gap-3 text-xs"><span>{new Date(item.date).toLocaleDateString()}</span><div className="h-5 bg-zinc-800 rounded overflow-hidden" title={item.reps+" reps · "+item.sets+" sets · "+item.range+"° range"}><div className="bg-orange-500 h-full rounded gym-progress-fill" style={{width:item.rating+"%"}}/></div><span className="font-semibold">{item.rating}/100</span></div>)}</div>}
@@ -540,7 +552,7 @@ export default function FormTrainer() {
       {review.range !== null && review.range < sessionExercise.high - sessionExercise.low + 15 && <li>Use a comfortable, controlled range of motion. Stop if you experience pain.</li>}
       {completedSets < sessionTargetSets && <li>Build toward your selected set goal as your training allows.</li>}
       {review.rating !== null && review.coverage >= .8 && partials === 0 && <li>Keep the same camera position to compare tracking and movement range next time.</li>}
-      </ul><p className="text-xs text-zinc-500">This is a movement-and-tracking rating based on measured angles, not a clinical or overall exercise-form assessment.</p>
+      </ul><p className="text-xs text-zinc-400">This is a movement-and-tracking rating based on measured angles, not a clinical or overall exercise-form assessment.</p>
     </section>}
   </div>;
 }

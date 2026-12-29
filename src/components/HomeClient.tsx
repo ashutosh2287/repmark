@@ -1,7 +1,7 @@
 "use client";
 
 import AnimatedSelect from "@/components/AnimatedSelect";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LoadingDots } from "@/components/MotionEffects";
 import CoachAnswer from "@/components/CoachAnswer";
 import { useSession } from "@supabase/auth-helpers-react";
@@ -43,10 +43,12 @@ export default function HomeClient() {
   const controller = useRef<AbortController | null>(null);
   const chatScroll = useRef<HTMLDivElement>(null);
   const followTail = useRef(true);
-  const storageKey = session?.user.id ? "ai-gym:coach:" + session.user.id : "";
+  const userId=session?.user.id;
+  const remoteProfile=session?.user.user_metadata.training_profile;
+  const storageKey = userId ? "ai-gym:coach:" + userId : "";
   const preferenceKey = storageKey + ":profile";
 
-  function syncProfile(next: TrainingProfile, userId: string) {
+  const syncProfile=useCallback((next:TrainingProfile,userId:string)=>{
     setProfileStatus("saving");
     const pending = profileWrites.get(userId) || Promise.resolve();
     const write = pending.catch(() => {}).then(async () => {
@@ -71,7 +73,7 @@ export default function HomeClient() {
     });
     profileWrites.set(userId, write);
     void write.finally(() => { if (profileWrites.get(userId) === write) profileWrites.delete(userId); });
-  }
+  },[preferenceKey]);
 
   function changeProfile<K extends "goals" | "level" | "equipment">(key: K, value: TrainingProfile[K]) {
     if (!session || !storageKey || JSON.stringify(profileRef.current[key]) === JSON.stringify(value)) return;
@@ -83,24 +85,28 @@ export default function HomeClient() {
   }
 
   useEffect(() => {
-    if (!storageKey || !session) return;
+    if (!storageKey) return;
     try {
       const data = JSON.parse(localStorage.getItem(storageKey) || "{}");
       setMessages(data.messages || []);
       setSaved(data.saved || []);
     } catch { setMessages([]); setSaved([]); }
+    setReadyKey(storageKey);
+    return () => controller.current?.abort();
+  },[storageKey]);
+
+  useEffect(()=>{
+    if(!userId)return;
     let local: TrainingProfile | null = null;
     try { local = readTrainingProfile(JSON.parse(localStorage.getItem(preferenceKey) || "null")); } catch { /* Account profile remains available. */ }
-    const remote = readTrainingProfile(session.user.user_metadata.training_profile);
+    const remote = readTrainingProfile(remoteProfile);
     const latest = local && (!remote || local.updatedAt > remote.updatedAt) ? local : remote || defaultProfile;
     profileRef.current = latest;
     setProfile(latest);
     try { localStorage.setItem(preferenceKey, JSON.stringify(latest)); } catch { /* Account sync remains available. */ }
-    if (latest === local && latest.updatedAt > (remote?.updatedAt || 0)) syncProfile(latest, session.user.id);
+    if (latest === local && latest.updatedAt > (remote?.updatedAt || 0)) syncProfile(latest,userId);
     else setProfileStatus("saved");
-    setReadyKey(storageKey);
-    return () => controller.current?.abort();
-  }, [storageKey]);
+  },[preferenceKey,remoteProfile,syncProfile,userId]);
 
   useEffect(() => {
     if (readyKey === storageKey && storageKey && !loading) localStorage.setItem(storageKey, JSON.stringify({ messages, saved }));
@@ -167,7 +173,7 @@ export default function HomeClient() {
   return <div className="space-y-6">
     <div><h1 className="gym-title">AI Coach</h1><p className="gym-subtitle">Get personalized workout ideas and training guidance.</p></div>
     <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-4">
-      <section className="gym-coach-shell gym-card flex flex-col"><div className="flex items-center justify-between gap-3 border-b border-zinc-800 pb-4"><div><h2>Coach conversation</h2>{process.env.NODE_ENV === "development" ? <label className="text-xs">Answer provider <AnimatedSelect label="Answer provider" disabled={loading} value={localCoach ? "local" : "groq"} onValueChange={selectedValue =>setLocalCoach(selectedValue==="local")}><option value="groq">Groq</option><option value="local">Repmark Coach · local preview</option></AnimatedSelect></label> : <p className="text-xs text-zinc-500 mt-1">Powered by Groq</p>}</div><button disabled={loading} className="gym-secondary" onClick={()=>{setMessages([]);setError("");}}>New chat</button></div>
+      <section className="gym-coach-shell gym-card flex flex-col"><div className="flex items-center justify-between gap-3 border-b border-zinc-800 pb-4"><div><h2>Coach conversation</h2>{process.env.NODE_ENV === "development" ? <label className="text-xs">Answer provider <AnimatedSelect label="Answer provider" disabled={loading} value={localCoach ? "local" : "groq"} onValueChange={selectedValue =>setLocalCoach(selectedValue==="local")}><option value="groq">Groq</option><option value="local">Repmark Coach · local preview</option></AnimatedSelect></label> : <p className="text-xs text-zinc-400 mt-1">Powered by Groq</p>}</div><button disabled={loading} className="gym-secondary" onClick={()=>{setMessages([]);setError("");}}>New chat</button></div>
         <div ref={chatScroll} className="gym-coach-scroll flex-1 grid content-start gap-3 min-h-60 max-h-[70vh] overflow-y-auto py-3 sm:py-5 pr-1 min-w-0" onScroll={event => {
           const element = event.currentTarget;
           followTail.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100;

@@ -53,3 +53,35 @@ export function trainingTotals(workouts:Workout[]) {
   }
   return {total,time,parts,exercises,names};
 }
+
+function packCounts(value:Counts):[number,number,number,number,number] {
+  return [value.sessions,value.sets,value.reps,value.warmups,value.seconds];
+}
+
+export function summarizeTrainingSession(workout:Workout) {
+  const {total,time,parts,exercises,names}=trainingTotals([workout]);
+  return {id:workout.id,date:workout.date,title:workout.title,time,total:packCounts(total),
+    parts:[...parts].map(([key,value])=>[key,packCounts(value)] as const),
+    exercises:[...exercises].map(([key,value])=>[key,names.get(key)??key,packCounts(value)] as const)};
+}
+
+export type TrainingSummary=ReturnType<typeof summarizeTrainingSession>;
+
+export function combineTrainingSummaries(summaries:TrainingSummary[]) {
+  const total=zero(),parts=new Map<string,Counts>(),exercises=new Map<string,Counts>(),names=new Map<string,string>();
+  let time=0;
+  const add=(target:Counts,[sessions,sets,reps,warmups,seconds]:ReturnType<typeof packCounts>)=>{
+    target.sessions+=sessions;target.sets+=sets;target.reps+=reps;target.warmups+=warmups;target.seconds+=seconds;
+  };
+  for(const row of summaries){
+    time+=row.time;add(total,row.total);
+    for(const [key,value] of row.parts){
+      const bucket=parts.get(key)??zero();add(bucket,value);parts.set(key,bucket);
+    }
+    for(const [key,name,value] of row.exercises){
+      names.set(key,name);
+      const bucket=exercises.get(key)??zero();add(bucket,value);exercises.set(key,bucket);
+    }
+  }
+  return {total,time,parts,exercises,names};
+}

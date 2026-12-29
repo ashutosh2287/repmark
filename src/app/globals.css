@@ -262,13 +262,13 @@ input:focus, textarea:focus, select:focus {
   .gym-field :focus { outline: 2px solid #f97316; outline-offset: 1px; box-shadow: none; }
   .gym-metric { color: #fafafa; font-size: 32px; letter-spacing: -1px; font-weight: 800; line-height: 1.2; }
   .gym-error { border: 1px solid #7f3535; color: #fca5a5; background: #361e22; border-radius: 8px; padding: 12px; }
-  .gym-hero { background: linear-gradient(90deg, #17191df5 10%, #17191d9a 55%, #17191d22), url('/gym-bg.jpg') center 55% / cover; min-height: 214px; display: flex; align-items: center; }
+  .gym-hero { --gym-hero-photo: url('/gym-bg.webp'); background: linear-gradient(90deg, #17191df5 10%, #17191d9a 55%, #17191d22), var(--gym-hero-photo) center 55% / cover; min-height: 214px; display: flex; align-items: center; }
   @media (prefers-reduced-motion: reduce) {
     .gym-sidebar, .gym-main, .gym-sidebar-label, .gym-sidebar .gym-brand, .gym-sidebar .gym-nav-link, .gym-sidebar-signout, .gym-collapse-chevron { transition: none; }
   }
   @media (max-width: 767px) {
     .gym-sidebar { display: none; }
-    .gym-main, .gym-main-wide { margin-left: 0; }
+    .gym-main, .gym-main-wide { margin-left: 0; transition: none; }
     .gym-content { padding: 24px 16px 100px; }
     .gym-mobile-nav { display: flex; position: fixed; bottom: 0; inset-inline: 0; z-index: 30; background: #18191d; border-top: 1px solid #32343a; padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
     .gym-mobile-nav a { flex: 1; display: grid; justify-items: center; text-align: center; gap: 3px; font-size: 10px; color: #a1a1aa; }

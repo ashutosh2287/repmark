@@ -5,14 +5,16 @@ import AnimatedSelect from "@/components/AnimatedSelect";
 import TrainingSheet from "@/components/TrainingSheet";
 import FavoriteButton from "@/components/FavoriteButton";
 import GymAttendance from "@/components/GymAttendance";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
 import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
 import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank, type ExerciseCategory } from "@/lib/exercise-catalog";
 import { exerciseBodyPart, groupWorkoutHistory, movementKey, previousExerciseSessions, type PreviousExerciseSession } from "@/lib/workout-history";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
-import { fetchWorkoutHistory, mergeWorkoutHistory, emptyLog, workoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
+import { makeWorkoutExport, downloadWorkoutExport } from "@/lib/workout-export";
+import { sameValue } from "@/lib/workout-merge";
+import { fetchWorkoutHistory, emptyLog, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type Timer, type DraftRecovery } from "@/lib/workout-storage";
 
 const blankSet = (side?: WorkoutSet["side"], warmup?: true): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {}),...(warmup ? {warmup} : {})});
 const formatDate = (date: string) => new Date(date+"T12:00:00").toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
@@ -37,7 +39,12 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const current = useRef(emptyLog);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
   const syncing = useRef(false);
+  const queued=useRef(0);
+  const channel=useRef<BroadcastChannel|null>(null);
+  const unsaved=useRef<WorkoutLogState|null>(null);
+  const [exporting,setExporting]=useState(false);
   const [ready,setReady] = useState(false);
+  const [storageOpenError,setStorageOpenError]=useState("");
   const [busy,setBusy] = useState(false);
   const [storageError,setStorageError] = useState("");
   const [message,setMessage] = useState("");
@@ -58,12 +65,23 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [favoriteExercises,setFavoriteExercises] = useState(false);
   const [perSide,setPerSide] = useState(false);
   const [unit,setUnit] = useState<"kg"|"lb">("kg");
-  const [clock,setClock] = useState(Date.now);
   const [exitOpen,setExitOpen] = useState(false);
+  const [deleteDay,setDeleteDay] = useState<{date:string;rows:LocalWorkout[];selected:string[];clearVisit:boolean}|null>(null);
   const reducedMotion = useReducedMotion();
   const attendance = useAttendance();
   const favoritesKey = `repmark-favorites:${user}`;
 
+  useEffect(()=>{
+    if(process.env.NODE_ENV!=="production" || !navigator.onLine || !("serviceWorker" in navigator))return;
+    let cancelled=false;
+    const warm=()=>{
+      if(!cancelled && navigator.serviceWorker.controller)
+        void fetch("/workouts",{headers:{Accept:"text/html","X-Repmark-Warm-Shell":"1"},cache:"no-cache"}).catch(()=>undefined);
+    };
+    if(navigator.serviceWorker.controller)warm();
+    else navigator.serviceWorker.addEventListener("controllerchange",warm,{once:true});
+    return ()=>{cancelled=true;navigator.serviceWorker.removeEventListener("controllerchange",warm);};
+  },[]);
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(favoritesKey) ?? "null");
@@ -79,60 +97,150 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     catch { setMessage("Favorites could only be saved for this visit."); }
   }
 
-  const commit = useCallback((update:(previous:WorkoutLogState)=>WorkoutLogState) => {
-    const next = update(current.current);
-    current.current = next;
-    setLog(next);
-    const stored = writes.current.catch(()=>undefined).then(()=>workoutStorage(user,"put",next));
-    writes.current = stored;
-    void stored.then(()=>setStorageError(""),()=>setStorageError("Browser storage could not save this change. Keep this screen open and try again."));
+  const publish=useCallback((state:WorkoutLogState)=>{
+    current.current=state;
+    setLog(state);
+  },[]);
+  const commit=useCallback((update:(previous:WorkoutLogState)=>WorkoutLogState)=>{
+    const base=current.current;
+    const proposed=update(base);
+    publish(proposed);
+    const ticket=++queued.current;
+    const stored=writes.current.catch(()=>undefined).then(async()=>{
+      if(unsaved.current) return false;
+      try {
+        const result=await persistWorkoutChange(user,base,proposed);
+        if(queued.current===ticket) publish(result.state);
+        channel.current?.postMessage("changed");
+        if(result.conflict) setStorageError("Another tab changed this workout. Review any recovered edits below and retry the action if needed.");
+        else setStorageError("");
+        return !result.conflict;
+      } catch {
+        unsaved.current=base;
+        setStorageError("Browser storage could not save your changes. Keep this screen open and retry.");
+        return false;
+      }
+    });
+    writes.current=stored;
     return stored;
-  },[user]);
+  },[user,publish]);
 
+  async function retryStorage() {
+    await writes.current;
+    const base=unsaved.current;
+    if(!base)return;
+    const proposed=current.current;
+    unsaved.current=null;
+    publish(base);
+    await commit(()=>proposed);
+  }
+
+  // Cloud operations mutate the latest durable state rather than writing a
+  // cached editor snapshot. A stale response cannot acknowledge a newer edit.
   const sync = useCallback(async () => {
     if (syncing.current || !navigator.onLine) return;
-    syncing.current = true;
+    syncing.current=true;
     setBusy(true);
-    try {
-      const headers = {Authorization:"Bearer "+token,"Content-Type":"application/json"};
-      let conflict = false;
-      for (const entry of current.current.entries.filter(row=>row.pending)) {
-        const method = entry.pending === "delete" ? "DELETE" : entry.version ? "PUT" : "POST";
-        const suffix = method === "POST" ? "" : "?id="+entry.workout.id;
-        const result = await fetch("/api/workouts"+suffix,{
-          method, headers:{...headers,"If-Match":String(entry.version)}, cache:"no-store", signal:AbortSignal.timeout(12000),
-          body:method==="DELETE" ? undefined : JSON.stringify(entry.workout),
+    async function run(){
+      await writes.current;
+      if(unsaved.current) return;
+      const generation=current.current.generation;
+      const headers={Authorization:"Bearer "+token,"Content-Type":"application/json"};
+      const read=()=>workoutStorage<WorkoutLogState|undefined>(user,"get").then(state=>state??emptyLog);
+      const atomic=async(update:(state:WorkoutLogState)=>WorkoutLogState)=>{
+        const ticket=queued.current;
+        await updateWorkoutStorage(user,state=>{
+          if(state.generation!==generation)throw Error("This local workout session has ended.");
+          return update(state);
         });
-        if (result.status===409 || result.status===412) {
-          conflict = true;
-          await commit(state=>({...state,entries:state.entries.map(row=>row.workout.id===entry.workout.id ? {...row,conflict:true} : row)}));
+        await writes.current;
+        const latest=await read();
+        if(ticket===queued.current && !unsaved.current)publish(latest);
+        channel.current?.postMessage("changed");
+      };
+      let conflict=false;
+      const initial=await read();
+      if(initial.generation!==generation)return;
+      for(const entry of initial.entries.filter(row=>row.pending)){
+        const currentRow=(await read()).entries.find(row=>row.workout.id===entry.workout.id);
+        if(!sameValue(currentRow,entry))continue;
+        let version=entry.version;
+        if(entry.pending==="delete" && !version){
+          const remote=(await fetchWorkoutHistory(token)).find(row=>row.workout.id===entry.workout.id);
+          if(!remote){
+            await atomic(state=>({...state,entries:state.entries.filter(row=>!sameValue(row,entry))}));
+            continue;
+          }
+          version=remote.version;
+        }
+        const method=entry.pending==="delete"?"DELETE":entry.version?"PUT":"POST";
+        const suffix=method==="POST"?"":"?id="+entry.workout.id;
+        const result=await fetch("/api/workouts"+suffix,{method,headers:{...headers,"If-Match":String(version)},cache:"no-store",signal:AbortSignal.timeout(12000),
+          body:method==="DELETE"?undefined:JSON.stringify(entry.workout)});
+        if(result.status===409 || result.status===412){
+          conflict=true;
+          await atomic(state=>({...state,entries:state.entries.map(row=>sameValue(row,entry)?{...row,conflict:true}:row)}));
           continue;
         }
-        if (!result.ok) throw new Error((await result.json().catch(()=>null))?.error ?? "Cloud sync is unavailable.");
-        const saved: SavedWorkout | null = method==="DELETE" ? null : await result.json();
-        await commit(state=>({...state,entries:state.entries.flatMap(row=>
-          row.workout.id !== entry.workout.id ? [row] : saved ? [saved] : [])}));
+        if(!result.ok)throw new Error((await result.json().catch(()=>null))?.error??"Cloud sync is unavailable.");
+        const saved:SavedWorkout|null=method==="DELETE"?null:await result.json();
+        await atomic(state=>({...state,entries:state.entries.flatMap(row=>{
+          if(row.workout.id!==entry.workout.id)return [row];
+          if(sameValue(row,entry))return saved?[saved]:[];
+          // A newer pending update must remain queued. Acknowledging the
+          // earlier version only advances its base version when possible.
+          if(saved && row.pending && row.version===entry.version)return [{...row,version:saved.version}];
+          return [row];
+        })}));
       }
+      const beforeFetch=await read();
       const server=await fetchWorkoutHistory(token);
-      await commit(state=>({...state,entries:mergeWorkoutHistory(server,state.entries)}));
-      setSyncMessage(conflict ? "Some workouts need a sync decision." : "Synced");
-    } catch (error) {
-      setSyncMessage(error instanceof Error ? error.message : "Cloud sync is unavailable.");
-    } finally {
-      syncing.current = false;
-      setBusy(false);
+      await atomic(state=>{
+        const merged=new Map(server.map(row=>[row.workout.id,row as LocalWorkout]));
+        for(const row of state.entries){
+          const before=beforeFetch.entries.find(item=>item.workout.id===row.workout.id);
+          if(row.pending || !sameValue(before,row))merged.set(row.workout.id,row);
+        }
+        for(const before of beforeFetch.entries)if(!state.entries.some(row=>row.workout.id===before.workout.id))merged.delete(before.workout.id);
+        return {...state,entries:[...merged.values()]};
+      });
+      setSyncMessage(conflict?"Some workouts need a sync decision.":"Synced");
     }
-  },[commit,token]);
+    try{
+      if(navigator.locks)await navigator.locks.request("repmark-workout-sync:"+user,run);
+      else await run();
+    }catch(error){setSyncMessage(error instanceof Error?error.message:"Cloud sync is unavailable.");}
+    finally{syncing.current=false;setBusy(false);}
+  },[user,token,publish]);
 
   useEffect(()=>{
     let cancelled = false;
-    workoutStorage<WorkoutLogState | undefined>(user,"get").then(state=>{
+    openWorkoutStorage(user).then(state=>{
       if (cancelled) return;
       if(state) {current.current=state;setLog(state);}
       setReady(true);
-    }).catch(()=>{if(!cancelled){setStorageError("Browser storage is unavailable.");setReady(true);}});
+    }).catch(error=>{
+      if(!cancelled)setStorageOpenError(error instanceof Error && error.message.startsWith("Close other Repmark tabs")
+        ? error.message : "Workout storage is unavailable. Reload to try again.");
+    });
     return ()=>{cancelled=true;};
   },[user]);
+  useEffect(()=>{
+    if(!ready)return;
+    let closed=false;
+    const refresh=async()=>{
+      const ticket=queued.current;
+      await writes.current;
+      if(unsaved.current)return;
+      const latest=await workoutStorage<WorkoutLogState|undefined>(user,"get").catch(()=>undefined);
+      if(!closed && ticket===queued.current && latest)publish(latest);
+    };
+    const bus=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("repmark-workout:"+user):null;
+    channel.current=bus;
+    if(bus)bus.onmessage=()=>void refresh();
+    window.addEventListener("focus",refresh);
+    return ()=>{closed=true;bus?.close();channel.current=null;window.removeEventListener("focus",refresh);};
+  },[ready,user,publish]);
   useEffect(()=>{
     if (!ready) return;
     void sync();
@@ -140,29 +248,18 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     window.addEventListener("online",online);
     return ()=>window.removeEventListener("online",online);
   },[ready,sync]);
-  useEffect(()=>{
-    if (log.draft?.timer?.runningSince == null && log.stopwatch?.timer.runningSince == null) return;
-    setClock(Date.now());
-    const id=window.setInterval(()=>setClock(Date.now()),250);
-    return ()=>window.clearInterval(id);
-  },[log.draft?.timer?.runningSince,log.stopwatch?.timer.runningSince]);
-
   const draft = log.draft;
-  const measured = draft?.timer ? elapsed(draft.timer,clock) : 0;
   const paused = draft?.timer?.runningSince === null;
   const allSets = draft?.workout.exercises.flatMap(ex=>ex.sets) ?? [];
   const activeSet = allSets.find(set=>!set.done && set.startMs !== undefined);
   const lastSet = allSets.find(set=>set.id===draft?.lastSet && set.done);
   const watch = log.stopwatch ?? {timer:{accumulated:0,runningSince:null},laps:[]};
-  function discard() {
+  async function discard() {
     if (!window.confirm("Discard this unfinished draft?")) return;
-    void commit(state=>({...state,draft:null}));
-    setExitOpen(false);
-    setMessage("Draft discarded.");
+    if(await commit(state=>({...state,draft:null}))){setExitOpen(false);setMessage("Draft discarded.");}
   }
   function changeClock(action:"pause"|"resume"|"shelve") {
     const now=Date.now();
-    setClock(now);
     setExitOpen(false);
     void commit(state=>{
       const d=state.draft;
@@ -173,7 +270,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   }
   function stopwatch(action:"toggle"|"lap"|"reset") {
     const now=Date.now();
-    setClock(now);
     void commit(state=>{
       const previous=state.stopwatch ?? {timer:{accumulated:0,runningSince:null},laps:[]};
       const {timer,laps}=previous;
@@ -189,11 +285,11 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const conflicts = log.entries.filter(row=>row.conflict);
   async function resolveConflict(row:LocalWorkout, keepCopy:boolean) {
     if (busy) return;
-    await commit(state=>({...state,entries:state.entries.flatMap(item=>{
+    const resolved=await commit(state=>({...state,entries:state.entries.flatMap(item=>{
       if (item.workout.id!==row.workout.id) return [item];
       return keepCopy ? [{workout:{...item.workout,id:crypto.randomUUID()},version:0,pending:"save" as const}] : [];
-    })})).catch(()=>undefined);
-    void sync();
+    })}));
+    if(resolved)void sync();
   }
   const pickedDate = dateSchema.safeParse(date).success ? date : localDate();
   function edit(work:(workout:Workout)=>Workout) {
@@ -210,7 +306,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         sets:ex.sets.map(repeatSet)})) ?? [],
     };
     const now=Date.now();
-    setClock(now);
     setExitOpen(false);
     const timer=kind==="session" && !update && pickedDate===localDate() ? {accumulated:0,runningSince:now} : undefined;
     void commit(state=>({...state,draft:{workout,timer,version:update ? source?.version ?? 0 : 0,restUntil:0}}));
@@ -233,7 +328,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   function startSet(ex:WorkoutExercise,set:WorkoutSet) {
     if (!draft?.timer || paused || activeSet || set.done) return;
     const now=Date.now();
-    setClock(now);
     const startMs=elapsed(draft.timer,now);
     setMessage("");
     changeSet(ex.id,set.id,{startMs,previousSet:lastSet?.id});
@@ -245,7 +339,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     }
     setMessage("");
     const now=Date.now();
-    setClock(now);
     if (paused || (activeSet && activeSet.id!==set.id)) return;
     const endMs=draft?.timer ? elapsed(draft.timer,now) : undefined;
     void commit(state=>{
@@ -276,25 +369,72 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     const previous = current.current.entries.find(row=>row.workout.id===parsed.data.id);
     const entry:LocalWorkout = {workout:parsed.data,version:draft.version,createdAt:previous?.createdAt ?? new Date().toISOString(),pending:"save"};
     try {
-      await commit(state=>({...state,draft:null,entries:[entry,...state.entries.filter(row=>row.workout.id!==entry.workout.id)]}));
+      if(!await commit(state=>({...state,draft:null,entries:[entry,...state.entries.filter(row=>row.workout.id!==entry.workout.id)]})))return;
       setDate(entry.workout.date);
       setTab(entry.workout.kind==="routine" ? "Routines" : "Today");
       setMessage((entry.workout.kind==="session" ? "Workout finished · "+workoutDuration(entry.workout)+". " : "")+(navigator.onLine ? "Saved on this device. Syncing to your account…" : "Saved on this device. Waiting for connection."));
       void sync();
     } catch {
-      void commit(state=>({...state,draft,entries:[...state.entries.filter(row=>row.workout.id!==entry.workout.id),...(previous ? [previous] : [])]}));
+
       setMessage("The workout was not saved. Your entries are still open.");
     }
   }
   async function remove(row:LocalWorkout) {
     if (busy || !window.confirm("Delete "+row.workout.title+"?")) return;
     try {
-      await commit(state=>({...state,entries:state.entries.flatMap(item=>item.workout.id!==row.workout.id
-        ? [item] : item.version ? [{...item,pending:"delete" as const}] : [])}));
-      void sync();
+      const removed=await commit(state=>({...state,entries:state.entries.flatMap(item=>item.workout.id!==row.workout.id
+        ? [item] : [{...item,pending:"delete" as const}])}));
+      if(removed)void sync();
     } catch { setMessage("Could not persist the deletion on this device."); }
   }
-  const resting = !activeSet && lastSet?.endMs !== undefined ? Math.max(0,measured-lastSet.endMs) : null;
+  function openDayDeletion(day:string) {
+    const rows=current.current.entries.filter(row=>row.pending!=="delete"&&row.workout.kind==="session"&&row.workout.date===day);
+    setDeleteDay({date:day,rows,selected:rows.map(row=>row.workout.id),clearVisit:attendance.visits.has(day)});
+  }
+  async function confirmDayDeletion() {
+    if(!deleteDay || busy)return;
+    const {date:day,rows,selected,clearVisit}=deleteDay;
+    const latest=current.current.entries.filter(row=>row.pending!=="delete"&&row.workout.kind==="session"&&row.workout.date===day);
+    if(!sameValue(rows,latest)) {setMessage("The workouts for this date changed. Review the day again before deleting.");openDayDeletion(day);return;}
+    const ids=new Set(selected);
+    if(!ids.size && !clearVisit)return;
+    if(!await commit(state=>({...state,entries:state.entries.map(row=>ids.has(row.workout.id)&&row.workout.kind==="session"&&row.workout.date===day?{...row,pending:"delete" as const}:row)})))return;
+    if(clearVisit)attendance.mark(day,false);
+    const next={...favorites,workouts:favorites.workouts.filter(id=>!ids.has(id))};
+    setFavorites(next);
+    try{localStorage.setItem(favoritesKey,JSON.stringify(next));}catch{}
+    setDeleteDay(null);
+    setMessage("Selected date records removed on this device. "+(navigator.onLine?"Syncing to your account…":"Waiting for connection."));
+    void sync();
+  }
+  function resolveRecovery(recovery:DraftRecovery,restore:boolean) {
+    if(restore && draft){setMessage("Finish or discard the current draft before opening recovered edits.");return;}
+    if(!restore && !window.confirm("Delete these recovered edits?"))return;
+    const saved=structuredClone(recovery.draft);
+    const now=Date.now();
+    if(saved.timer)saved.timer=pause(saved.timer,now);
+    // A recovered snapshot is opened deliberately and saved under a new ID.
+    // This keeps a previously finished workout from being overwritten.
+    saved.workout.id=crypto.randomUUID();
+    saved.version=0;
+    void commit(state=>({...state,draft:restore?saved:state.draft,recoveries:state.recoveries?.filter(item=>item.id!==recovery.id)}));
+  }
+  async function exportWorkouts() {
+    if(exporting)return;
+    setExporting(true);
+    try {
+      // Fetch all cloud pages, then take the latest local snapshot including
+      // any pending or recovered edits. Offline export remains available.
+      const remote=navigator.onLine ? await fetchWorkoutHistory(token).catch(()=>null) : null;
+      await writes.current;
+      const local=await workoutStorage<WorkoutLogState|undefined>(user,"get").catch(()=>undefined);
+      const snapshot=unsaved.current?current.current:local??current.current;
+      const archive=makeWorkoutExport(snapshot,remote);
+      downloadWorkoutExport(archive,localDate());
+      setMessage(remote?"Workout history exported with this device's pending changes and drafts.":"Device-only workout export downloaded. Connect to export all cloud workouts.");
+    } catch {setMessage("Could not download the workout export. Try again.");}
+    finally{setExporting(false);}
+  }
   const options = new Map(sessions.flatMap(row=>row.workout.exercises.flatMap(ex=>{
     const key=exerciseKey(ex);
     const workSets=ex.sets.filter(set=>!set.warmup);
@@ -386,10 +526,13 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
 
   return <div className="space-y-5">
     <header><h1 className="gym-title">Workout Log</h1><p className="gym-subtitle">Log your training and track progress over time.</p></header>
-    {!ready ? <p role="status">Loading your workouts…</p> : <>
+    {storageOpenError ? <div className="gym-card space-y-3" role="alert">
+      <p>{storageOpenError}</p><button type="button" className="gym-secondary" onClick={()=>window.location.reload()}>Reload Workout Log</button>
+    </div> : !ready ? <p role="status">Loading your workouts…</p> : <>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span role="status">{busy ? "Syncing…" : [syncMessage,pending ? `${pending} pending on this device` : ""].filter(Boolean).join(" · ")}</span>
         <button type="button" className="gym-secondary" disabled={busy} onClick={()=>void sync()}>Sync now</button>
+        <button type="button" className="gym-secondary" disabled={exporting} onClick={()=>void exportWorkouts()}>{exporting?"Preparing export…":"Export workout history"}</button>
       </div>
       {conflicts.map(row=><div className="gym-card space-y-2" key={row.workout.id}>
         <p>{row.workout.title} changed on another device.</p>
@@ -398,10 +541,16 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           {row.pending==="save" && <button className="gym-secondary" disabled={busy} onClick={()=>void resolveConflict(row,true)}>Keep my changes as a copy</button>}
         </div>
       </div>)}
-      {storageError && <p role="alert" className="gym-error">{storageError}</p>}
+      {storageError && <div role="alert" className="gym-error">{storageError}{unsaved.current && <button className="gym-secondary" onClick={()=>void retryStorage()}>Retry saving</button>}</div>}
+      {log.recoveries?.map(recovery=><section className="gym-card space-y-2" key={recovery.id}>
+        <h2>Recovered workout edits</h2><p>{recovery.draft.workout.title} · {new Date(recovery.capturedAt).toLocaleString()}</p>
+        <p className="gym-subtitle">A concurrent change prevented these edits from being applied. Review the recovered draft before saving it as a separate workout.</p>
+        <details><summary>View recovered sets</summary>{workoutDetails({workout:recovery.draft.workout,version:recovery.draft.version})}</details>
+        <div className="flex flex-wrap gap-2"><button className="gym-secondary" disabled={!!draft} onClick={()=>resolveRecovery(recovery,true)}>Open recovered draft</button><button className="gym-secondary" onClick={()=>resolveRecovery(recovery,false)}>Delete recovery</button></div>
+      </section>)}
       {(tab==="Today" || tab==="History") && <AttendanceSyncStatus/>}
       {message && <p role="status" className="gym-card text-sm">{message}</p>}
-      <details className="gym-disclosure"><summary>Stopwatch · {formatTime(elapsed(watch.timer,clock))}</summary>
+      <details className="gym-disclosure"><summary>Stopwatch · <WorkoutClock timer={watch.timer}>{formatTime}</WorkoutClock></summary>
         <div className="flex flex-wrap gap-2 py-2">
           <button className="gym-secondary" onClick={()=>stopwatch("toggle")}>{watch.timer.runningSince===null?"Start stopwatch":"Pause stopwatch"}</button>
           <button className="gym-secondary" disabled={watch.timer.runningSince===null} onClick={()=>stopwatch("lap")}>Lap</button>
@@ -423,21 +572,27 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           <button className="gym-secondary" onClick={()=>changeClock("shelve")}>Save for later</button>
           <button className="gym-secondary" onClick={discard}>Discard {draft.workout.kind==="routine"?"draft":"workout"}</button>
           <button className="gym-secondary" onClick={()=>setExitOpen(false)}>Keep training</button></div>}
-        {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong className="text-xl tabular-nums">Workout · {formatTime(measured)}</strong>
+        {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong className="text-xl tabular-nums">Workout · <WorkoutClock timer={draft.timer}>{formatTime}</WorkoutClock></strong>
           <button className="gym-secondary" onClick={()=>changeClock(paused?"resume":"pause")}>{paused?"Resume workout":"Pause workout"}</button></div>}
         <details className="gym-workout-settings gym-disclosure"><summary>Workout details</summary><div className="space-y-4 pt-2">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="gym-field">Title<input maxLength={100} value={draft.workout.title} onChange={e=>edit(w=>({...w,title:e.target.value}))}/></label>
           {draft.workout.kind==="session" && <>
             <label className="gym-field">Workout date<input type="date" value={draft.workout.date} onChange={e=>edit(w=>({...w,date:e.target.value}))}/></label>
-            <label className="gym-field">Workout duration (minutes)<input type="number" min="0" max="1440" readOnly={!!draft.timer} value={draft.timer?Math.round(measured/60000):draft.workout.minutes} onChange={e=>edit(w=>({...w,minutes:Number(e.target.value),durationMs:undefined}))}/></label>
+            <label className="gym-field">Workout duration (minutes){draft.timer
+              ? <WorkoutClock timer={draft.timer}>{ms=><input type="number" min="0" max="1440" readOnly value={Math.round(ms/60000)}/>}</WorkoutClock>
+              : <input type="number" min="0" max="1440" value={draft.workout.minutes} onChange={e=>edit(w=>({...w,minutes:Number(e.target.value),durationMs:undefined}))}/>}</label>
             <label className="gym-field">Rest after a set (seconds)<input type="number" min="0" max="600" value={draft.restTarget??90} onChange={e=>{const restTarget=Math.max(0,Math.min(600,Number(e.target.value)));void commit(s=>s.draft?{...s,draft:{...s.draft,restTarget}}:s);}}/></label>
           </>}
           <label className="gym-field">Weight unit<AnimatedSelect label="Weight unit" value={unit} onValueChange={selectedValue =>setUnit(selectedValue as typeof unit)}><option value="kg">kg</option><option value="lb">lb</option></AnimatedSelect></label>
         </div>
         <label className="gym-field">Notes<textarea maxLength={2000} value={draft.workout.notes} onChange={e=>edit(w=>({...w,notes:e.target.value}))}/></label>
         </div></details>
-        {resting!==null && <p className="font-semibold tabular-nums">Rest · {formatTime(resting)}{(draft.restTarget??90)>0 && (resting>=(draft.restTarget??90)*1000 ? " · Target reached" : " / "+formatTime((draft.restTarget??90)*1000))}{paused && " · Paused"}</p>}
+        {draft.timer && !activeSet && lastSet?.endMs!==undefined && <WorkoutClock timer={draft.timer}>{ms=>{
+          const rest=Math.max(0,ms-lastSet.endMs);
+          const target=(draft.restTarget??90)*1000;
+          return <p className="font-semibold tabular-nums">Rest · {formatTime(rest)}{target>0 && (rest>=target?" · Target reached":" / "+formatTime(target))}{paused && " · Paused"}</p>;
+        }}</WorkoutClock>}
         <AnimatePresence initial={false}>
           {draft.workout.exercises.map(ex=> <motion.div id={"exercise-"+ex.id} tabIndex={-1} key={ex.id} className="scroll-mt-20 rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
             <div className="flex flex-wrap gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
@@ -456,7 +611,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
                 : <label className="gym-field flex-1 min-w-16">Reps<input type="number" min="1" step="1" value={set.reps??""} onChange={e=>changeSet(ex.id,set.id,{reps:numeric(e.target.value)})}/></label>}
               {tracksWeight(ex.mode) && <label className="gym-field flex-1 min-w-20">{ex.name.toLowerCase().startsWith("weighted ")?"Added weight":"Weight"} ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
               {draft.timer && !set.done && !activeSet && <button className="gym-primary" disabled={paused} onClick={()=>startSet(ex,set)}>Start {set.warmup?"warm-up":"set"}</button>}
-              {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?"Done · "+formatTime(measured-set.startMs):"Mark done"}</button>}
+              {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?<WorkoutClock timer={draft.timer}>{ms=>"Done · "+formatTime(ms-set.startMs)}</WorkoutClock>:"Mark done"}</button>}
               <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id)}))}>×</button>
             </div>)}
             <div className="flex flex-wrap gap-2">
@@ -491,6 +646,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             <label className="gym-field">Workout date<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
             <button className="gym-primary" onClick={()=>begin("session")}>{pickedDate===localDate() ? "Start workout" : "Log past workout"}</button>
             <button type="button" className="gym-secondary" disabled={pickedDate>localDate()} onClick={()=>attendance.mark(pickedDate,!attendance.visits.has(pickedDate))}>{attendance.visits.has(pickedDate)?"Clear gym visit":"Mark gym visit"}</button>
+            {(sessions.some(row=>row.workout.date===pickedDate)||attendance.visits.has(pickedDate))&&<button type="button" className="gym-secondary" onClick={()=>openDayDeletion(pickedDate)}>Delete day&apos;s workouts</button>}
           </div>
           <div className="gym-workout-days" aria-label="Last seven days">{Array.from({length:7},(_,i)=>{
             const d=new Date();d.setDate(d.getDate()-6+i);const day=localDate(d);
@@ -535,7 +691,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             </div></details>
             {historyDays.length ? <div className="gym-history-days">{historyDays.map(day=><details key={day.date} className="gym-history-day">
               <summary><strong>{formatDate(day.date)}, {day.date.slice(0,4)}</strong><span>{day.rows.length} {day.rows.length===1?"workout":"workouts"}</span><span className="gym-history-tags">{[...day.parts].join(" · ") || "No tagged working sets"}</span></summary>
-              <div>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
+              <div><button type="button" className="gym-secondary my-2" onClick={()=>openDayDeletion(day.date)}>Delete day&apos;s workouts</button>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
                 <summary>{row.workout.title} · {workoutDuration(row.workout)}{row.pending ? " · Pending sync" : ""}</summary>
                 <div className="mt-2 flex gap-2 items-center"><FavoriteButton name={row.workout.title} pressed={favorites.workouts.includes(row.workout.id)} onToggle={()=>toggleFavorite("workouts",row.workout.id)}/><span className="text-sm text-zinc-400">{row.workout.exercises.length} exercises</span></div>
                 {workoutDetails(row)}{workoutActions(row)}
@@ -561,7 +717,27 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </section>}
       </>}
     </>}
+    {deleteDay&&<TrainingSheet title={"Delete records for "+new Date(deleteDay.date+"T12:00:00").toLocaleDateString(undefined,{dateStyle:"full"})} onClose={()=>setDeleteDay(null)} actions={<button className="gym-secondary" disabled={busy||(!deleteDay.selected.length&&!deleteDay.clearVisit)} onClick={()=>void confirmDayDeletion()}>Permanently delete selected records</button>}>
+      <div className="space-y-3 p-3"><p className="gym-subtitle">Select workouts to remove from history and training totals. This includes workouts hidden by your filters.</p>
+        {deleteDay.rows.map(row=><label className="gym-filter-check" key={row.workout.id}><input type="checkbox" checked={deleteDay.selected.includes(row.workout.id)} onChange={e=>setDeleteDay(current=>current&&({...current,selected:e.target.checked?[...current.selected,row.workout.id]:current.selected.filter(id=>id!==row.workout.id)}))}/>{row.workout.title} · {row.workout.exercises.length} exercises · {workoutDuration(row.workout)}</label>)}
+        <label className="gym-filter-check"><input type="checkbox" checked={deleteDay.clearVisit} onChange={e=>setDeleteDay(current=>current&&({...current,clearVisit:e.target.checked}))}/>Clear gym attendance for this date</label>
+        <p className="gym-subtitle">Saved routines and other dates remain available.</p>
+      </div>
+    </TrainingSheet>}
   </div>;
+}
+
+// Clock ticks rerender the displayed value without traversing workout history.
+function WorkoutClock({timer,children}:{timer?:Timer;children:(ms:number)=>ReactNode}) {
+  const [now,setNow]=useState(Date.now);
+  const runningSince=timer?.runningSince;
+  useEffect(()=>{
+    if(runningSince==null)return;
+    setNow(Date.now());
+    const id=window.setInterval(()=>setNow(Date.now()),250);
+    return ()=>window.clearInterval(id);
+  },[runningSince]);
+  return children(timer?elapsed(timer,now):0);
 }
 
 function PreviousTable({history,unit}:{history:PreviousExerciseSession;unit:"kg"|"lb"}) {

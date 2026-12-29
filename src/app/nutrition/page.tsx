@@ -1,7 +1,7 @@
 "use client";
 
 import AnimatedSelect from "@/components/AnimatedSelect";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatedNumber, LoadingDots } from "@/components/MotionEffects";
 import { useSession } from "@supabase/auth-helpers-react";
 import { supabase } from "@/lib/supabase";
@@ -63,16 +63,16 @@ export default function NutritionPage() {
   const targetsStale = calculatedForm !== null && JSON.stringify(form) !== JSON.stringify(calculatedForm);
   const planStale = !!plan && (targetsStale || planPreferences?.vegetarian !== vegetarian || planPreferences?.mealCount !== mealCount);
 
-  async function loadSaved() {
+  const loadSaved=useCallback(async()=>{
     if (!userId) return;
     setLoading(true);
     const { data, error } = await supabase.from("meal_plans").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(20);
     if (error) setError(error.message);
     else setSaved((data || []) as SavedPlan[]);
     setLoading(false);
-  }
+  },[userId]);
 
-  useEffect(() => { void loadSaved(); }, [userId]);
+  useEffect(() => { void loadSaved(); }, [loadSaved]);
 
   useEffect(() => {
     if (!userId) return;

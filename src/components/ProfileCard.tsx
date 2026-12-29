@@ -43,8 +43,9 @@ async function resizePhoto(file: File) {
 
 type Section = "Account" | "Body details" | "Goals & activity";
 
-export default function ProfileCard({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => Promise<void> }) {
-  const user = useSession()?.user;
+export default function ProfileCard({ onClose, onSignOut,onClearDevice,onDeleted }: { onClose: () => void; onSignOut: () => Promise<void>; onClearDevice:()=>Promise<void>; onDeleted:()=>Promise<void> }) {
+  const session = useSession();
+  const user = session?.user;
   const {profile,photo,error:loadError,reload,save} = useAccountProfile();
   const {visits,mark} = useAttendance();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -59,9 +60,38 @@ export default function ProfileCard({ onClose, onSignOut }: { onClose: () => voi
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [saved,setSaved] = useState("");
+  const [deletionAvailable,setDeletionAvailable] = useState(false);
+  const [deletionPassword,setDeletionPassword] = useState("");
+  const [deletionConfirmation,setDeletionConfirmation] = useState("");
   const [legacy,setLegacy] = useState<ReturnType<typeof readLegacyNutrition>>(null);
   const [legacyGoals,setLegacyGoals] = useState<FitnessProfile["goals"]>();
   const profileChanged = profile && version !== null && profile.profile_version !== version;
+
+  useEffect(()=>{
+    const controller = new AbortController();
+    void fetch("/api/account/delete",{cache:"no-store",signal:controller.signal})
+      .then(response=>response.ok ? response.json() : null)
+      .then(data=>setDeletionAvailable(data?.enabled===true)).catch(()=>undefined);
+    return ()=>controller.abort();
+  },[]);
+
+  async function deleteAccount(event: FormEvent) {
+    event.preventDefault();
+    if (!session || busy || !deletionAvailable || deletionConfirmation!=="DELETE") return;
+    setBusy(true);setSaved("");setError("");
+    try {
+      const response=await fetch("/api/account/delete",{
+        method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
+        body:JSON.stringify({password:deletionPassword,confirmation:deletionConfirmation}),
+      });
+      const result=await response.json();
+      if (!response.ok || result.deleted!==true) throw Error(result.error || "Could not delete account.");
+      setDeletionPassword("");
+      await onDeleted();
+    } catch (failure) {
+      setError(failure instanceof Error?failure.message:"Deletion could not finish. Try again.");
+    } finally {setBusy(false);}
+  }
 
   function loadDraft() {
     if (!profile) return;
@@ -219,9 +249,19 @@ export default function ProfileCard({ onClose, onSignOut }: { onClose: () => voi
         </details>}
         <div className="gym-profile-save"><button type="submit" className="gym-primary w-full" disabled={busy||preparing||!!profileChanged||version===null} aria-busy={busy}>{busy?"Saving…":"Save changes"}</button></div>
       </form>}
-      {section==="Account" && <><GymAttendance visits={visits} onMark={mark} compact/><AttendanceSyncStatus/><div className="gym-profile-signout"><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
+      {section==="Account" && <><GymAttendance visits={visits} onMark={mark} compact/><AttendanceSyncStatus/><div className="space-y-2"><h3 className="font-semibold">Your data</h3><div className="flex flex-wrap gap-2"><Link href="/privacy" className="gym-secondary" onClick={onClose}>Privacy and data controls</Link><Link href="/workouts" className="gym-secondary" onClick={onClose}>Export from Workout Log</Link><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
+        setBusy(true);try{await onClearDevice();}catch{setError("Could not sign out or clear this device. Try again.");}finally{setBusy(false);}
+      }}>Clear this device and sign out</button></div></div><div className="gym-profile-signout"><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
         setBusy(true);try {await onSignOut();} catch {setError("Could not sign out. Try again.");} finally {setBusy(false);}
-      }}>Sign out</button></div></>}
+      }}>Sign out</button></div>{deletionAvailable && <details className="gym-profile-previous">
+        <summary>Delete account</summary>
+        <form onSubmit={deleteAccount} className="space-y-3 mt-3">
+          <p className="text-sm text-zinc-400">Permanently delete your account, synced fitness records, photos, and data on this device. Export anything you want to keep first. Other devices and provider backups may retain data temporarily.</p>
+          <label className="gym-field">Current password<input required type="password" autoComplete="current-password" value={deletionPassword} onChange={event=>setDeletionPassword(event.target.value)} disabled={busy}/></label>
+          <label className="gym-field">Type DELETE to confirm<input required autoComplete="off" value={deletionConfirmation} onChange={event=>setDeletionConfirmation(event.target.value)} disabled={busy}/></label>
+          <button className="gym-secondary" disabled={busy||!deletionPassword||deletionConfirmation!=="DELETE"} aria-busy={busy}>{busy?"Deleting…":"Permanently delete account"}</button>
+        </form>
+      </details>}</>}
     </div>
   </motion.dialog>;
 }

@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:workout": "node --test tests/workout-merge.test.mjs",
+    "test:browser": "node tests/workout-browser.mjs"
   },
   "dependencies": {
     "@mediapipe/pose": "^0.5.1675469404",
@@ -25,8 +27,8 @@
     "framer-motion": "^12.23.12",
     "groq-sdk": "^0.32.0",
     "html2canvas": "^1.4.1",
-    "jspdf": "^3.0.2",
-    "jspdf-autotable": "5.0.2",
+    "jspdf": "4.2.1",
+    "jspdf-autotable": "5.0.9",
     "next": "15.5.31",
     "react": "^19.1.0",
     "react-chartjs-2": "^5.3.0",
@@ -42,11 +44,19 @@
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
     "autoprefixer": "^10.4.21",
+    "axe-core": "4.10.3",
     "eslint": "^9",
     "eslint-config-next": "15.5.31",
     "next-pwa": "^5.6.0",
-    "postcss": "^8.5.6",
+    "playwright": "1.63.0",
+    "postcss": "8.5.35",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "postcss": "8.5.35",
+    "rollup-plugin-terser": {
+      "serialize-javascript": "7.1.3"
+    }
   }
 }

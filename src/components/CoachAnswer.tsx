@@ -27,8 +27,8 @@ export default function CoachAnswer({ content, streaming, saved, onSave }: {
   return <>
     <article ref={article} className={`gym-coach-markdown ${streaming ? "gym-streaming" : ""}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkWorkoutDays]} skipHtml components={{
-        table: ({ node, ...props }) => <div className="gym-coach-table-scroll" tabIndex={0} role="region" aria-label="Workout table"><table {...props}/></div>,
-        a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer"/>,
+        table: (props) => <div className="gym-coach-table-scroll" tabIndex={0} role="region" aria-label="Workout table"><table className={props.className}>{props.children}</table></div>,
+        a: ({ href,title,children }) => <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>,
       }}>{content}</ReactMarkdown>
     </article>
     {!streaming && <div className="gym-coach-actions">
