@@ -83,3 +83,24 @@ test("existing nutrition calculation and rounded macro energy match the audit fi
   assert.deepEqual([n.bmr,n.tdee,n.targetCal],[1780,2136,2136]);
   assert.ok(Math.abs(n.proteinG*4+n.carbsG*4+n.fatsG*9-n.targetCal)<=5);
 });
+
+const {makeWorkoutExport}=require("../src/lib/workout-export.ts");
+
+test("export preserves load, side, and timing and distinguishes pending records",()=>{
+  const workout={id:"one",date:"2026-12-28",timeZone:"Asia/Kolkata",minutes:24,exercises:[{sets:[
+    {id:"warmup",warmup:true,reps:8,loadKg:15,side:"left",startMs:1000,endMs:14000},
+    {id:"working",reps:11,loadKg:30,side:"right",startMs:64000,endMs:79000},
+  ]}]};
+  const old={workout:{...workout,minutes:20},version:2};
+  const removed={workout:{id:"removed",date:"2026-12-27"},version:1};
+  const local={...base(),entries:[{workout,version:2,pending:"save",conflict:true},{...removed,pending:"delete"}]};
+  const archive=JSON.parse(JSON.stringify(makeWorkoutExport(local,[old,removed],"2026-12-29T00:00:00.000Z")));
+  assert.equal(archive.schemaVersion,1);
+  assert.equal(archive.scope,"cloud-and-device");
+  assert.equal(archive.units.load,"kg");
+  assert.deepEqual(archive.workouts.map(row=>row.workout),[workout]);
+  assert.deepEqual(archive.pendingDeletes.map(row=>row.workout.id),["removed"]);
+  assert.deepEqual(archive.cloudAlternatives.map(row=>row.workout),[old.workout]);
+  assert.deepEqual(archive.unfinishedDraft,local.draft);
+  assert.equal(makeWorkoutExport(local,null).scope,"device-only");
+});

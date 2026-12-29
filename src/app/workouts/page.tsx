@@ -12,6 +12,7 @@ import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type Sa
 import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank, type ExerciseCategory } from "@/lib/exercise-catalog";
 import { exerciseBodyPart, groupWorkoutHistory, movementKey, previousExerciseSessions, type PreviousExerciseSession } from "@/lib/workout-history";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
+import { makeWorkoutExport, downloadWorkoutExport } from "@/lib/workout-export";
 import { sameValue } from "@/lib/workout-merge";
 import { fetchWorkoutHistory, emptyLog, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type DraftRecovery } from "@/lib/workout-storage";
 
@@ -41,6 +42,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const queued=useRef(0);
   const channel=useRef<BroadcastChannel|null>(null);
   const unsaved=useRef<WorkoutLogState|null>(null);
+  const [exporting,setExporting]=useState(false);
   const [ready,setReady] = useState(false);
   const [busy,setBusy] = useState(false);
   const [storageError,setStorageError] = useState("");
@@ -395,6 +397,22 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     saved.version=0;
     void commit(state=>({...state,draft:restore?saved:state.draft,recoveries:state.recoveries?.filter(item=>item.id!==recovery.id)}));
   }
+  async function exportWorkouts() {
+    if(exporting)return;
+    setExporting(true);
+    try {
+      // Fetch all cloud pages, then take the latest local snapshot including
+      // any pending or recovered edits. Offline export remains available.
+      const remote=navigator.onLine ? await fetchWorkoutHistory(token).catch(()=>null) : null;
+      await writes.current;
+      const local=await workoutStorage<WorkoutLogState|undefined>(user,"get").catch(()=>undefined);
+      const snapshot=unsaved.current?current.current:local??current.current;
+      const archive=makeWorkoutExport(snapshot,remote);
+      downloadWorkoutExport(archive,localDate());
+      setMessage(remote?"Workout history exported with this device's pending changes and drafts.":"Device-only workout export downloaded. Connect to export all cloud workouts.");
+    } catch {setMessage("Could not download the workout export. Try again.");}
+    finally{setExporting(false);}
+  }
   const resting = !activeSet && lastSet?.endMs !== undefined ? Math.max(0,measured-lastSet.endMs) : null;
   const options = new Map(sessions.flatMap(row=>row.workout.exercises.flatMap(ex=>{
     const key=exerciseKey(ex);
@@ -491,6 +509,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span role="status">{busy ? "Syncing…" : [syncMessage,pending ? `${pending} pending on this device` : ""].filter(Boolean).join(" · ")}</span>
         <button type="button" className="gym-secondary" disabled={busy} onClick={()=>void sync()}>Sync now</button>
+        <button type="button" className="gym-secondary" disabled={exporting} onClick={()=>void exportWorkouts()}>{exporting?"Preparing export…":"Export workout history"}</button>
       </div>
       {conflicts.map(row=><div className="gym-card space-y-2" key={row.workout.id}>
         <p>{row.workout.title} changed on another device.</p>

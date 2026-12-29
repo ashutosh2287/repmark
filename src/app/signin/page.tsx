@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import AuthShell from "@/components/AuthShell";
+import { setNavigationHint } from "@/lib/client-session";
 import { supabase } from "@/lib/supabase";
 
 export default function SignInPage() {
@@ -35,10 +36,8 @@ export default function SignInPage() {
       } else {
         const {data,error}=await supabase.auth.signInWithPassword({email:email.trim(),password});
         if(error)throw error;
-        const payload=JSON.stringify({name:data.user.user_metadata.full_name || data.user.email,email:data.user.email});
-        document.cookie=`aigym_user=${encodeURIComponent(payload)}; path=/; max-age=86400; SameSite=Lax`;
-        localStorage.setItem("aigym_user",payload);
-        localStorage.setItem("aigym_token",data.session.access_token);
+        if(!data.session)throw Error("Your session could not be established. Try again.");
+        setNavigationHint(true);
         window.location.replace("/dashboard");
       }
     } catch(error){const text=error instanceof Error?error.message:"Unable to complete authentication.";setError((/failed to fetch|network|connection|temporarily unavailable/i.test(text)||(error instanceof Error && error.name==="AuthRetryableFetchError"))?"Authentication service unavailable. Try again later.":text);}

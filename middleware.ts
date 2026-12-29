@@ -13,6 +13,7 @@ export function middleware(req: NextRequest) {
   const PUBLIC_PATHS = [
     "/signin",
     "/register",
+    "/privacy",
     "/favicon.ico",
     "/manifest.webmanifest",
     "/apple-icon.png",

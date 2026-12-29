@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import AuthShell from "@/components/AuthShell";
+import { setNavigationHint } from "@/lib/client-session";
 import { supabase } from "@/lib/supabase";
 
 export default function RegisterPage() {
@@ -20,10 +21,7 @@ export default function RegisterPage() {
       const { data,error }=await supabase.auth.signUp({email:email.trim(),password,options:{data:{full_name:name.trim()},emailRedirectTo:window.location.origin+"/signin"}});
       if (error) throw error;
       if (data.session && data.user) {
-        const payload=JSON.stringify({name:name.trim(),email:data.user.email});
-        document.cookie=`aigym_user=${encodeURIComponent(payload)}; path=/; max-age=86400; SameSite=Lax`;
-        localStorage.setItem("aigym_user",payload);
-        localStorage.setItem("aigym_token",data.session.access_token);
+        setNavigationHint(true);
         window.location.replace("/dashboard");
       } else setMessage("Check your inbox for a confirmation link, then sign in.");
     } catch(error) {const text=error instanceof Error?error.message:"Unable to create account.";setError((/failed to fetch|network|connection|temporarily unavailable/i.test(text)||(error instanceof Error && error.name==="AuthRetryableFetchError"))?"Authentication service unavailable. Try again later.":text);}

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useSessionContext } from "@supabase/auth-helpers-react";
 import { useEffect, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
+import { setNavigationHint } from "@/lib/client-session";
 import { supabase } from "@/lib/supabase";
 import { LoadingDots } from "@/components/MotionEffects";
 import { workoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
@@ -29,7 +30,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const [collapsed, setCollapsed] = useState(false);
   const { profile, photo, open:profileOpen, setOpen:setProfileOpen } = useAccountProfile();
   const reducedMotion = useReducedMotion();
-  const isPublic = pathname === "/signin" || pathname === "/register";
+  const isPublic = pathname === "/signin" || pathname === "/register" || pathname === "/privacy";
   const user = session?.user;
   const name = profile?.full_name || user?.user_metadata?.full_name || user?.email || "Athlete";
 
@@ -50,9 +51,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     const {error} = await supabase.auth.signOut();
     if (error) throw error;
     if (user) await workoutStorage(user.id,"delete").catch(()=>undefined);
-    document.cookie = "aigym_user=; path=/; max-age=0";
-    localStorage.removeItem("aigym_user");
-    localStorage.removeItem("aigym_token");
+    setNavigationHint(false);
     window.location.replace("/signin");
   }
 

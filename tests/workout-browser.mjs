@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
+import { readFile } from "node:fs/promises";
 import { randomUUID as id } from "node:crypto";
 import { chromium } from "playwright";
 
@@ -22,26 +23,42 @@ async function waitForServer(){
   throw Error("Isolated test server did not start.");
 }
 async function fixture(){
-  const c=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
   const user={id:id(),aud:"authenticated",role:"authenticated",email:"fixture@example.test",app_metadata:{},user_metadata:{}};
-  await c.addCookies([{url:base,name:"aigym_user",value:user.id}]);
-  await c.addInitScript(user=>{
-    // Disable the optional notification path to exercise true stale-tab writes.
-    window.BroadcastChannel=undefined;
-    localStorage.setItem("sb-127-auth-token",JSON.stringify({access_token:"fixture",refresh_token:"fixture",expires_at:Math.floor(Date.now()/1000)+3600,token_type:"bearer",user}));
-  },user);
+  async function device(){
+    const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
+    await context.addCookies([{url:base,name:"aigym_user",value:user.id}]);
+    await context.addInitScript(user=>{
+      // Disable notifications to exercise storage updates from a genuinely stale tab.
+      window.BroadcastChannel=undefined;
+      localStorage.setItem("aigym_user","legacy identity");
+      localStorage.setItem("aigym_token","legacy token");
+      localStorage.setItem("sb-127-auth-token",JSON.stringify({access_token:"fixture",refresh_token:"fixture",expires_at:Math.floor(Date.now()/1000)+3600,token_type:"bearer",user}));
+    },user);
+    await context.route("**/*",mockApi);
+    return context;
+  }
   let saved=[];
-  await c.route("**/*",async r=>{
+  let dropNextSave=false;
+  async function mockApi(r){
     const url=new URL(r.request().url());
     if(url.origin!==base)return r.abort();
     if(!url.pathname.startsWith("/api/"))return r.continue();
     let json=[];
     if(url.pathname==="/api/workouts"){
-      if(r.request().method()==="POST"){const workout=r.request().postDataJSON();const entry={workout,version:1};saved=[entry,...saved.filter(row=>row.workout.id!==workout.id)];json=entry;}
+      if(r.request().method()==="POST"){
+        const workout=r.request().postDataJSON();
+        const existing=saved.find(row=>row.workout.id===workout.id);
+        if(existing) assert.deepEqual(workout,existing.workout);
+        const entry=existing??{workout,version:1};
+        if(!existing)saved.unshift(entry);
+        if(dropNextSave){dropNextSave=false;return r.abort("failed");}
+        json=entry;
+      }
       else json={items:saved,more:false};
     }else if(url.pathname.endsWith("/user"))json=user;
     return r.fulfill({json});
-  });
+  }
+  const c=await device();
   const a=await c.newPage(),b=await c.newPage();
   a.setDefaultTimeout(15000);b.setDefaultTimeout(15000);
   // Keep stale tabs independent even if the browser focuses a different page.
@@ -68,11 +85,21 @@ async function fixture(){
   await b.goto(base+"/workouts");await reps(b).waitFor();
   await a.getByText("Synced",{exact:true}).waitFor();
   await b.getByText("Synced",{exact:true}).waitFor();
-  return {c,a,b,reps,weight,button,until,read};
+  return {c,a,b,reps,weight,button,until,device,getSaved:()=>saved,dropSave:()=>{dropNextSave=true;}};
 }
 try{
   await waitForServer();
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROME_PATH||undefined});
+  {
+    const publicPage=await browser.newPage({serviceWorkers:"block"});
+    try {
+      await publicPage.goto(base+"/register");
+      await publicPage.getByRole("link",{name:"Privacy and your data"}).click();
+      await publicPage.getByRole("heading",{name:"Privacy and your data",exact:true}).waitFor();
+      assert.equal(new URL(publicPage.url()).pathname,"/privacy");
+      console.log("PASS privacy notice is readable before account creation");
+    } finally {await publicPage.close();}
+  }
   for(const reverse of [false,true]){
     const {c,a,b,reps,weight,until}=await fixture();
     try{
@@ -134,6 +161,56 @@ try{
       await button(a,"Finish workout").click();
       await until(a,s=>s?.draft===null && s.entries.length===2);
       console.log("PASS previous-set copy, timing, pause/resume and next workout save");
+      const report=await Promise.all([
+        a.waitForEvent("download"),
+        button(a,"Export workout history").click(),
+      ]);
+      const data=JSON.parse(await readFile(await report[0].path(),"utf8"));
+      assert.equal(data.schemaVersion,1);
+      assert.equal(data.scope,"cloud-and-device");
+      assert.equal(data.workouts.length,2);
+      assert.equal(data.workouts[0].workout.exercises[0].sets[0].reps,8);
+      assert.equal(data.workouts.filter(row=>row.workout.durationMs!==undefined).length,2);
+      console.log("PASS versioned workout export contains saved workouts and timing");
+
+      await c.route("**/api/workouts?page=*",r=>r.abort("internetdisconnected"));
+      const [download]=await Promise.all([a.waitForEvent("download"),button(a,"Export workout history").click()]);
+      const local=JSON.parse(await readFile(await download.path(),"utf8"));
+      assert.equal(local.scope,"device-only");assert.equal(local.workouts.length,2);
+      console.log("PASS workout export remains available when cloud history fails");
+
+      const sessionCache=await a.evaluate(()=>({
+        token:localStorage.getItem("aigym_token"),identity:localStorage.getItem("aigym_user"),
+        sdk:!!localStorage.getItem("sb-127-auth-token"),
+      }));
+      assert.deepEqual(sessionCache,{token:null,identity:null,sdk:true});
+      assert.equal((await c.cookies()).find(cookie=>cookie.name==="aigym_user")?.value,"1");
+      console.log("PASS session cleanup retains Supabase login and removes legacy copies");
+    }finally{await c.close();}
+  }
+
+  {
+    const {c,a,button,until,device,getSaved,dropSave}=await fixture();
+    try{
+      await button(a,"Mark done").click();
+      await until(a,s=>s?.draft?.workout.exercises[0].sets[0].done);
+      dropSave();
+      await button(a,"Finish workout").click();
+      await until(a,s=>s?.entries[0]?.pending==="save");
+      await a.getByRole("status").filter({hasText:"1 pending on this device"}).waitFor();
+      await button(a,"Sync now").click();
+      const saved=await until(a,s=>s?.entries.length===1 && !s.entries[0].pending);
+      assert.equal(getSaved().length,1);
+      const second=await device();
+      try{
+        const page=await second.newPage();
+        await page.goto(base+"/workouts");
+        await page.getByText("Synced",{exact:true}).waitFor();
+        const copied=await until(page,s=>s?.entries.length===1);
+        assert.deepEqual(copied.entries,saved.entries);
+        assert.equal(copied.draft,null);
+        console.log("PASS lost save response retries once and a separate browser context recovers the workout");
+      }finally{await second.close();}
     }finally{await c.close();}
   }
 

@@ -219,7 +219,7 @@ export default function ProfileCard({ onClose, onSignOut }: { onClose: () => voi
         </details>}
         <div className="gym-profile-save"><button type="submit" className="gym-primary w-full" disabled={busy||preparing||!!profileChanged||version===null} aria-busy={busy}>{busy?"Saving…":"Save changes"}</button></div>
       </form>}
-      {section==="Account" && <><GymAttendance visits={visits} onMark={mark} compact/><AttendanceSyncStatus/><div className="gym-profile-signout"><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
+      {section==="Account" && <><GymAttendance visits={visits} onMark={mark} compact/><AttendanceSyncStatus/><div className="space-y-2"><h3 className="font-semibold">Your data</h3><div className="flex flex-wrap gap-2"><Link href="/privacy" className="gym-secondary" onClick={onClose}>Privacy and data controls</Link><Link href="/workouts" className="gym-secondary" onClick={onClose}>Export from Workout Log</Link></div></div><div className="gym-profile-signout"><button type="button" className="gym-secondary" disabled={busy} onClick={async()=>{
         setBusy(true);try {await onSignOut();} catch {setError("Could not sign out. Try again.");} finally {setBusy(false);}
       }}>Sign out</button></div></>}
     </div>
