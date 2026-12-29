@@ -262,7 +262,7 @@ input:focus, textarea:focus, select:focus {
   .gym-field :focus { outline: 2px solid #f97316; outline-offset: 1px; box-shadow: none; }
   .gym-metric { color: #fafafa; font-size: 32px; letter-spacing: -1px; font-weight: 800; line-height: 1.2; }
   .gym-error { border: 1px solid #7f3535; color: #fca5a5; background: #361e22; border-radius: 8px; padding: 12px; }
-  .gym-hero { background: linear-gradient(90deg, #17191df5 10%, #17191d9a 55%, #17191d22), url('/gym-bg.jpg') center 55% / cover; min-height: 214px; display: flex; align-items: center; }
+  .gym-hero { --gym-hero-photo: url('/gym-bg.webp'); background: linear-gradient(90deg, #17191df5 10%, #17191d9a 55%, #17191d22), var(--gym-hero-photo) center 55% / cover; min-height: 214px; display: flex; align-items: center; }
   @media (prefers-reduced-motion: reduce) {
     .gym-sidebar, .gym-main, .gym-sidebar-label, .gym-sidebar .gym-brand, .gym-sidebar .gym-nav-link, .gym-sidebar-signout, .gym-collapse-chevron { transition: none; }
   }

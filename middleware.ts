@@ -23,6 +23,8 @@ export function middleware(req: NextRequest) {
     "/fallback-",
     "/offline.html",
     "/gym-bg.jpg",
+    "/gym-bg.webp",
+    "/gym-bg-mobile.webp",
     "/robots.txt",
     "/sitemap.xml",
     "/_next",

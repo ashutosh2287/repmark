@@ -26,6 +26,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci
+      - name: Block high and critical dependency advisories
+        run: npm audit --audit-level=high
       - run: npm run lint
       - run: npm run test:workout
       - run: python -B -m unittest discover -s ai -p "test_*.py"

@@ -7,6 +7,7 @@ const withPWA = require("next-pwa")({
   dynamicStartUrl: false,
   reloadOnOnline: false,
   buildExcludes: [/app-build-manifest\.json$/],
+  publicExcludes: ["!noprecache/**/*", "!gym-bg.jpg"],
   fallbacks: { document: "/offline.html" },
   runtimeCaching: [
     {

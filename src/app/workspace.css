@@ -137,7 +137,7 @@
 [data-theme="light"] :is(.gym-field:focus-within,.gym-goal-choice.is-selected .gym-goal-check) { color: #9b3e09; }
 [data-theme="light"] .gym-favorite[aria-pressed="true"] { color: #bd254f; }
 [data-theme="light"] .gym-error { background: #fff0ef; color: #942b2f; border-color: #d58c8a; }
-[data-theme="light"] .gym-hero { background: linear-gradient(90deg,#fffdfa 0%,#fffdfaf0 58%,#fffdfab5 100%),url('/gym-bg.jpg') center 55% / cover; }
+[data-theme="light"] .gym-hero { background: linear-gradient(90deg,#fffdfa 0%,#fffdfaf0 58%,#fffdfab5 100%),var(--gym-hero-photo) center 55% / cover; }
 [data-theme="light"] :is(.gym-app,.gym-profile-dialog) :is(.bg-zinc-900,.bg-zinc-950,.bg-zinc-800) { background-color: #f0eae3; }
 [data-theme="light"] :is(.gym-app,.gym-profile-dialog) :is(.border-zinc-700,.border-zinc-800,.border-zinc-900) { border-color: #ded6cb; }
 [data-theme="light"] :is(.gym-app,.gym-profile-dialog) .divide-zinc-800 > :not(:last-child) { border-color: #ded6cb; }
@@ -161,7 +161,7 @@
   .gym-app .gym-title { font-size: clamp(27px,7vw,34px); }
   .gym-dashboard-stats .gym-card { padding: 10px; }
   .gym-dashboard-stats .gym-metric { font-size: 25px; }
-  .gym-hero { min-height: 0; }
+  .gym-hero { --gym-hero-photo: url('/gym-bg-mobile.webp'); min-height: 0; }
   .gym-hero h2 { font-size: 23px !important; }
   .gym-mobile-nav a { min-height: 44px; align-content: center; line-height: 1.2; }
   .gym-app :is(input:not([type="checkbox"]):not([type="radio"]),textarea) { min-width: 0; font-size: 16px; }

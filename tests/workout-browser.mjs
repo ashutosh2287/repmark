@@ -337,6 +337,32 @@ try{
   }
 
   {
+    const {c,a}=await fixture();
+    try {
+      await a.evaluate(()=>{
+        const owner=JSON.parse(localStorage.getItem("sb-127-auth-token")).user.id;
+        localStorage.setItem("ai-gym:coach:"+owner,JSON.stringify({messages:[{role:"assistant",content:"## Training fixture\n\n| Exercise | Sets | Reps | Rest |\n|---|---|---|---|\n| Bench press | 3 | 8 | 90 s |"}],saved:[]}));
+        localStorage.setItem("ai-gym:nutrition-profile:"+owner,JSON.stringify({form:{goal:"general_fitness",sex:"male",age:28,heightCm:175,weightKg:75,activity:"moderate"},heightUnit:"cm",weightUnit:"kg"}));
+      });
+      await a.goto(base+"/coach");
+      const [coachFile]=await Promise.all([a.waitForEvent("download"),a.getByRole("button",{name:/Download PDF/}).click()]);
+      const coachPdf=await readFile(await coachFile.path());
+      assert.match(coachPdf.toString("latin1"),/^%PDF-/);
+      assert.ok(coachPdf.includes(Buffer.from("Bench press")),"Coach PDF contains the exercise table");
+      await a.goto(base+"/nutrition");
+      await a.getByRole("button",{name:"Set up targets"}).click();
+      await a.getByLabel("Age",{exact:true}).waitFor();
+      await a.getByRole("button",{name:"Calculate targets"}).click();
+      await a.getByRole("button",{name:"Generate meal plan"}).click();
+      const [nutritionFile]=await Promise.all([a.waitForEvent("download"),a.getByRole("button",{name:"Export PDF"}).click()]);
+      const nutritionPdf=await readFile(await nutritionFile.path());
+      assert.match(nutritionPdf.toString("latin1"),/^%PDF-/);
+      assert.ok(nutritionPdf.includes(Buffer.from("Daily target")),"Nutrition PDF contains calorie targets");
+      console.log("PASS Coach table and Nutrition plan PDF downloads");
+    } finally {await c.close();}
+  }
+
+  {
     const context=await browser.newContext({viewport:{width:390,height:844},reducedMotion:"reduce"});
     try {
       const page=await context.newPage();
@@ -379,6 +405,35 @@ try{
       await a.getByRole("button",{name:"Start camera",exact:true}).waitFor();
       console.log("PASS keyboard skip link and camera permission recovery");
     }finally{await c.close();}
+  }
+
+  {
+    const {c,device}=await fixture();
+    await c.close();
+    const routes=["signin","register","dashboard","workouts","nutrition","coach","form-coach","privacy"];
+    for (const theme of ["light","dark"]) {
+      for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+        const context=await device();
+        try {
+          await context.addInitScript(value=>localStorage.setItem("repmark-theme",value),theme);
+          const page=await context.newPage();
+          await page.setViewportSize(viewport);
+          await page.emulateMedia({reducedMotion:"reduce"});
+          for (const route of routes) {
+            await page.goto(base+"/"+route);
+            await page.locator("h1").waitFor();
+            await page.waitForTimeout(1000);
+            await page.addScriptTag({path:"node_modules/axe-core/axe.min.js"});
+            const violations=await page.evaluate(async()=>{
+              const result=await window.axe.run({runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21aa","wcag22aa"]}});
+              return result.violations.map(item=>({id:item.id,targets:item.nodes.map(node=>node.target)}));
+            });
+            assert.deepEqual(violations,[],`${route}: ${theme}, ${viewport.width}px`);
+          }
+        } finally {await context.close();}
+      }
+    }
+    console.log("PASS 32 settled accessibility scans in both themes and viewport sizes");
   }
 
 }finally{
