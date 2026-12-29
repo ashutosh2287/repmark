@@ -308,6 +308,7 @@ try{
       for (const [path,title] of [["signin","Sign in | Repmark"],["register","Create an account | Repmark"]]) {
         await page.goto(base+"/"+path);
         assert.equal(await page.title(),title);
+        assert.match(await page.locator('meta[name="robots"]').getAttribute("content"),/noindex/);
         const password=page.getByLabel("Password",{exact:true});
         const show=page.getByRole("button",{name:"Show",exact:true});
         await show.focus();
@@ -325,6 +326,11 @@ try{
   {
     const {c,a}=await fixture();
     try{
+      await a.goto(base+"/missing-workspace-route");
+      await a.getByRole("heading",{name:"Page not found"}).waitFor();
+      await a.getByRole("main").getByRole("link",{name:"Workout Log"}).click();
+      await a.waitForURL(base+"/workouts");
+      console.log("PASS missing workspace route recovery");
       await c.addInitScript(()=>{
         navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException("Fixture camera permission denied","NotAllowedError"));
       });

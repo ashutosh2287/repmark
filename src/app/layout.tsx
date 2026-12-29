@@ -11,6 +11,7 @@ import { initializeTheme } from "@/lib/theme-preference";
 export const metadata = {
   title: "Repmark",
   description: "Log workouts, track progress, and plan your training with Repmark.",
+  robots: { index: false, follow: false },
 };
 
 export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
