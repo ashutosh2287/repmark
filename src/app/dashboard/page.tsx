@@ -6,11 +6,12 @@ import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProv
 import InstallRepmark from "@/components/InstallRepmark";
 import { AnimatedNumber } from "@/components/MotionEffects";
 import { useSession } from "@supabase/auth-helpers-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import TrainingOverview,{type CameraRecord} from "@/components/TrainingOverview";
-import { trainingTotals } from "@/lib/training-totals";
-import { localDate,type Workout } from "@/lib/workout-log";
-import { fetchWorkoutHistory,mergeWorkoutHistory,workoutStorage,updateWorkoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
+import { combineTrainingSummaries,summarizeTrainingSession,type TrainingSummary } from "@/lib/training-totals";
+import { sameValue } from "@/lib/workout-merge";
+import { localDate } from "@/lib/workout-log";
+import { workoutStorage,updateWorkoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
 
 export default function DashboardPage() {
   const session=useSession();
@@ -26,7 +27,7 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const [workouts,setWorkouts]=useState<Workout[]>([]);
+  const [workouts,setWorkouts]=useState<TrainingSummary[]>([]);
   const [workoutLoading,setWorkoutLoading]=useState(true);
   const [workoutError,setWorkoutError]=useState("");
   const [hasDraft,setHasDraft]=useState(false);
@@ -37,11 +38,31 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
       if(controller.signal.aborted)return;
       const local=stored?.entries??[];
       setHasDraft(!!stored?.draft);
-      const completed=(rows:typeof local)=>rows.filter(r=>r.pending!=="delete"&&r.workout.kind==="session").map(r=>r.workout);
+      const completed=(rows:typeof local)=>rows.filter(r=>r.pending!=="delete"&&r.workout.kind==="session").map(r=>summarizeTrainingSession(r.workout));
       if(stored){setWorkouts(completed(local));setWorkoutLoading(false);}
       try {
-        const remote=await fetchWorkoutHistory(token,controller.signal);
-        if(!controller.signal.aborted){setWorkouts(completed(mergeWorkoutHistory(remote,local)));setWorkoutError("");}
+        const remote=new Map<string,TrainingSummary>();
+        for(let page=0;;page++){
+          const response=await fetch("/api/workouts?view=training&page="+page,{headers:{Authorization:"Bearer "+token},
+            cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
+          if(!response.ok)throw Error("Training summary unavailable.");
+          const {items,more}=await response.json() as {items:TrainingSummary[];more:boolean};
+          for(const item of items)remote.set(item.id,item);
+          if(!more)break;
+        }
+        const latest=await workoutStorage<WorkoutLogState|undefined>(userId,"get").catch(()=>stored);
+        const before=new Map(local.map(row=>[row.workout.id,row]));
+        const after=new Map((latest?.entries??[]).map(row=>[row.workout.id,row]));
+        for(const [id,row] of after){
+          if(row.pending==="delete")remote.delete(id);
+          else if(row.workout.kind==="session" && (row.pending==="save" || !sameValue(before.get(id),row)))
+            remote.set(id,summarizeTrainingSession(row.workout));
+        }
+        for(const [id,row] of before)if(row.pending==="delete" && !after.has(id))remote.delete(id);
+        if(!controller.signal.aborted){
+          setWorkouts([...remote.values()].sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)));
+          setWorkoutError("");
+        }
       }catch{if(!controller.signal.aborted)setWorkoutError(stored?"Showing workouts saved on this device.":"Workout history is unavailable.");}
       finally{if(!controller.signal.aborted)setWorkoutLoading(false);}
     }
@@ -83,12 +104,21 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
     } catch { setWorkoutError("Could not discard the workout. Please try again."); }
   }
 
-  const totalReps=trainingTotals(workouts).total.reps;
-  const todayCount=workouts.filter(w=>w.date===today).length;
+  const daily=useMemo(()=>{
+    const totals=new Map<string,{reps:number;sessions:number}>();
+    for(const workout of workouts){
+      const day=totals.get(workout.date)??{reps:0,sessions:0};
+      const [sessions,,reps]=workout.total;
+      day.reps+=reps;day.sessions+=sessions;totals.set(workout.date,day);
+    }
+    return totals;
+  },[workouts]);
+  const totalReps=useMemo(()=>combineTrainingSummaries(workouts).total.reps,[workouts]);
+  const todayCount=daily.get(today)?.sessions??0;
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date();
     date.setDate(date.getDate() - (6 - index));
-    const value = trainingTotals(workouts.filter(w=>w.date===localDate(date))).total.reps;
+    const value = daily.get(localDate(date))?.reps??0;
     return { label: date.toLocaleDateString(undefined, { weekday: "short" }), value };
   });
   const maxReps = Math.max(1, ...days.map(day => day.value));

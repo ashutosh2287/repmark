@@ -24,12 +24,13 @@ async function waitForServer(){
 }
 async function fixture(){
   const user={id:id(),aud:"authenticated",role:"authenticated",email:"fixture@example.test",app_metadata:{},user_metadata:{}};
-  async function device(){
-    const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
+  async function device({offlineReady=false}={}){
+    const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:offlineReady?"allow":"block"});
     await context.addCookies([{url:base,name:"aigym_user",value:user.id}]);
     await context.addInitScript(user=>{
       // Disable notifications to exercise storage updates from a genuinely stale tab.
       window.BroadcastChannel=undefined;
+      if(sessionStorage.getItem("fixture-signed-out"))return;
       localStorage.setItem("aigym_user","legacy identity");
       localStorage.setItem("aigym_token","legacy token");
       localStorage.setItem("sb-127-auth-token",JSON.stringify({access_token:"fixture",refresh_token:"fixture",expires_at:Math.floor(Date.now()/1000)+3600,token_type:"bearer",user}));
@@ -254,6 +255,50 @@ try{
         console.log("PASS lost save response retries once and a separate browser context recovers the workout");
       }finally{await second.close();}
     }finally{await c.close();}
+  }
+
+  if(production){
+    const {c,device}=await fixture();
+    const offline=await device({offlineReady:true});
+    try{
+      const page=await offline.newPage();
+      await page.goto(base+"/workouts");
+      await page.getByRole("button",{name:"Start workout",exact:true}).click();
+      const picker=page.getByRole("combobox",{name:"Exercise name",exact:true});
+      await picker.fill("Bench press");
+      await page.getByRole("option",{name:"Bench press",exact:true}).click();
+      await page.getByRole("button",{name:"Add exercise",exact:true}).click();
+      await page.getByLabel("Reps",{exact:true}).fill("11");
+      await page.waitForFunction(async()=>!!await (await caches.open("repmark-workout-shell-v1")).match(location.origin+"/workouts"));
+      await page.close();
+      await offline.setOffline(true);
+      const resumed=await offline.newPage();
+      await resumed.goto(base+"/workouts");
+      const reps=resumed.getByLabel("Reps",{exact:true});
+      await reps.waitFor();
+      assert.equal(await reps.inputValue(),"11");
+      await reps.fill("12");
+      await resumed.getByRole("button",{name:"Mark done",exact:true}).click();
+      await resumed.getByRole("button",{name:"Finish workout",exact:true}).click();
+      await resumed.getByText(/Saved on this device\. Waiting for connection/).waitFor();
+      await offline.setOffline(false);
+      await resumed.getByText("Synced",{exact:true}).waitFor();
+      console.log("PASS cold offline reopening, working-set edit and reconnect sync");
+      await resumed.evaluate(()=>{
+        const user=JSON.parse(localStorage.getItem("sb-127-auth-token")).user.id;
+        localStorage.setItem("repmark-favorites:"+user,"fixture");
+        localStorage.setItem("repmark-favorites:other-owner","retain");
+        sessionStorage.setItem("fixture-signed-out","1");
+      });
+      await resumed.getByRole("button",{name:"Open my profile"}).click();
+      resumed.once("dialog",d=>d.accept());
+      await resumed.getByRole("button",{name:"Clear this device and sign out"}).click();
+      await resumed.getByRole("heading",{name:"Welcome back",exact:true}).waitFor();
+      assert.deepEqual(await resumed.evaluate(()=>[localStorage.getItem("sb-127-auth-token"),
+        localStorage.getItem("repmark-favorites:other-owner"),
+        Object.keys(localStorage).filter(k=>k.startsWith("repmark-favorites:")).length]),[null,"retain",1]);
+      console.log("PASS clear device signs out and retains another account's device data");
+    }finally{await offline.close();await c.close();}
   }
 
 }finally{

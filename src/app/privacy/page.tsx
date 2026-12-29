@@ -21,6 +21,7 @@ export default function PrivacyPage(){
     <section className="gym-card space-y-3"><h2>Manage and export your records</h2>
       <ul className="list-disc pl-5 space-y-2">
         <li>In <Link href="/workouts" className="underline">Workout Log</Link>, use Export workout history to download a JSON file containing workout records, routines and local draft or pending changes. A device-only export is labeled when cloud history cannot be loaded.</li>
+        <li>In Profile → Account, choose Clear this device and sign out to remove local drafts, unsynced records, and preferences for your account on this browser.</li>
         <li>In Profile, update your measurements or remove your photo. Changes are saved when you choose Save changes.</li>
         <li>Use the available History and saved-plan controls to remove workouts and meal plans, and Saved responses to remove saved Coach answers.</li>
       </ul>

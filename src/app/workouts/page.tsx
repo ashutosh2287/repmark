@@ -70,6 +70,17 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const attendance = useAttendance();
   const favoritesKey = `repmark-favorites:${user}`;
 
+  useEffect(()=>{
+    if(process.env.NODE_ENV!=="production" || !navigator.onLine || !("serviceWorker" in navigator))return;
+    let cancelled=false;
+    const warm=()=>{
+      if(!cancelled && navigator.serviceWorker.controller)
+        void fetch("/workouts",{headers:{Accept:"text/html","X-Repmark-Warm-Shell":"1"},cache:"no-cache"}).catch(()=>undefined);
+    };
+    if(navigator.serviceWorker.controller)warm();
+    else navigator.serviceWorker.addEventListener("controllerchange",warm,{once:true});
+    return ()=>{cancelled=true;navigator.serviceWorker.removeEventListener("controllerchange",warm);};
+  },[]);
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(favoritesKey) ?? "null");

@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { summarizeTrainingSession } from "@/lib/training-totals";
 import { workoutSchema } from "@/lib/workout-log";
 
 const fields = "payload,version,created_at";
@@ -28,9 +29,13 @@ async function handle(request: Request) {
     const page = z.coerce.number().int().min(0).max(100000).safeParse(params.get("page") ?? 0);
     if (!page.success) return json({error:"Invalid page."},400);
     const offset = page.data * 50;
-    const {data,error} = await table.select(fields).eq("user_id",user.id)
+    const summary=params.get("view")==="training";
+    const query=table.select(fields).eq("user_id",user.id);
+    if(summary)query.eq("kind","session");
+    const {data,error} = await query
       .order("workout_date",{ascending:false}).order("id").range(offset,offset+49);
     if (error) return dbError(error.code);
+    if(summary)return json({items:data.map(row=>summarizeTrainingSession(row.payload)),more:data.length===50});
     return json({items:data.map(row=>({workout:row.payload,version:row.version,createdAt:row.created_at})),more:data.length===50});
   }
   if (request.method === "POST") {

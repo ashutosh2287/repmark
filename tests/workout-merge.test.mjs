@@ -104,3 +104,28 @@ test("export preserves load, side, and timing and distinguishes pending records"
   assert.deepEqual(archive.unfinishedDraft,local.draft);
   assert.equal(makeWorkoutExport(local,null).scope,"device-only");
 });
+const {summarizeTrainingSession,combineTrainingSummaries}=require("../src/lib/training-totals.ts");
+const {isAccountStorageKey}=require("../src/lib/device-data.ts");
+
+test("10,000 compact summaries match the full-history totals without carrying set rows",()=>{
+  const sessions=Array.from({length:10000},(_,i)=>({
+    id:String(i),kind:"session",title:"Strength",date:"2026-12-28",minutes:30,
+    notes:"Sensitive notes",exercises:[
+      {name:"Bench press",mode:"weighted",sets:[{reps:5,done:true},{reps:20,warmup:true,done:true},{reps:90,done:false}]},
+      {name:"Barbell bench press",mode:"weighted",sets:[{reps:8,done:true}]},
+      {name:"Plank",mode:"timed",sets:[{seconds:30,done:true}]},
+    ],
+  }));
+  const compact=sessions.map(summarizeTrainingSession);
+  assert.deepEqual(combineTrainingSummaries(compact),trainingTotals(sessions));
+  assert.ok(JSON.stringify(compact).length<JSON.stringify(sessions).length);
+  assert.equal(JSON.stringify(compact[0]).includes("Sensitive notes"),false);
+});
+
+test("device cleanup recognizes only this account's workout and preference keys",()=>{
+  const owner="user-a";
+  for(const key of ["repmark-attendance:user-a","ai-gym:nutrition:user-a:2026-12-28:[]","ai-gym:coach:user-a:profile"])
+    assert.equal(isAccountStorageKey(key,owner),true);
+  for(const key of ["repmark-attendance:user-b","ai-gym:nutrition:user-aa:2026-12-28:[]","repmark-theme","sb-127-auth-token"])
+    assert.equal(isAccountStorageKey(key,owner),false);
+});
