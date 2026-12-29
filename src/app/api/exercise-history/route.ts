@@ -23,12 +23,15 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Invalid access token" }, { status: 401 });
   }
 
+  const pageParam=new URL(request.url).searchParams.get("page");
+  const page=Number(pageParam??0);
+  if(!Number.isSafeInteger(page)||page<0||page>100000) return NextResponse.json({error:"Invalid page"},{status:400});
   const { data, error } = await supabase
     .from("exercise_progress")
     .select("id, exercise, reps, duration, timestamp")
     .eq("user_id", user.id)
     .order("timestamp", { ascending: false })
-    .limit(100);
+    .order("id").range(page*100,page*100+99);
 
   if (error) {
     return NextResponse.json({ error: "Failed to fetch exercise history" }, { status: 500 });

@@ -29,3 +29,20 @@ export function workoutStorage<T>(userId: string, operation: "get" | "put" | "de
     };
   });
 }
+
+export async function fetchWorkoutHistory(token:string,signal?:AbortSignal) {
+  const entries:SavedWorkout[]=[];
+  for(let page=0;;page++){
+    const timeout=AbortSignal.timeout(12000);
+    const result=await fetch("/api/workouts?page="+page,{headers:{Authorization:"Bearer "+token},cache:"no-store",signal:signal?AbortSignal.any([signal,timeout]):timeout});
+    const data=await result.json();
+    if(!result.ok) throw new Error(data.error??"Workout history is unavailable.");
+    entries.push(...data.items);
+    if(!data.more) return entries;
+  }
+}
+export function mergeWorkoutHistory(server:SavedWorkout[],local:LocalWorkout[]){
+  const merged=new Map(server.map(row=>[row.workout.id,row as LocalWorkout]));
+  for(const row of local) if(row.pending) merged.set(row.workout.id,row);
+  return [...merged.values()];
+}
