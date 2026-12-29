@@ -302,6 +302,27 @@ try{
   }
 
   {
+    const context=await browser.newContext({viewport:{width:390,height:844},reducedMotion:"reduce"});
+    try {
+      const page=await context.newPage();
+      for (const [path,title] of [["signin","Sign in | Repmark"],["register","Create an account | Repmark"]]) {
+        await page.goto(base+"/"+path);
+        assert.equal(await page.title(),title);
+        const password=page.getByLabel("Password",{exact:true});
+        const show=page.getByRole("button",{name:"Show",exact:true});
+        await show.focus();
+        const box=await show.boundingBox();
+        assert.ok(box && box.width>=44 && box.height>=44,"Password toggle must be easy to tap");
+        await page.keyboard.press("Enter");
+        assert.equal(await password.getAttribute("type"),"text");
+        await page.keyboard.press("Enter");
+        assert.equal(await password.getAttribute("type"),"password");
+      }
+      console.log("PASS sign-in and registration titles and password toggle");
+    } finally { await context.close(); }
+  }
+
+  {
     const {c,a}=await fixture();
     try{
       await c.addInitScript(()=>{

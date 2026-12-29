@@ -40,6 +40,14 @@ const payload={id,title:"Synthetic recovery fixture",kind:"session",date:"2026-1
 data(await a.sdk.from("workout_log").insert({id,payload,kind:"session",workout_date:payload.date}),"save workout");
 assert.deepEqual(data(await second.from("workout_log").select("payload").eq("id",id).single(),"second-client sync").payload,payload);
 assert.deepEqual(data(await b.sdk.from("workout_log").select("id").eq("id",id),"second owner isolation"),[]);
+for(const account of [a,b]){
+  const user_id=account.user.id;
+  data(await account.sdk.from("gym_attendance").insert({user_id,visit_date:payload.date}),"mark synthetic attendance");
+  data(await account.sdk.from("exercise_progress").insert({user_id,exercise:"pushup",reps:10,duration:60}),"save synthetic Form Trainer total");
+  data(await account.sdk.from("meal_plans").insert({
+    user_id,target_calories:2000,protein_g:100,carbs_g:265,fats_g:60,meals_count:1,plan:[],
+  }),"save synthetic meal plan");
+}
 const bucket="profile-photos";
 const objectPath=a.user.id+"/"+randomUUID()+".jpg";
 // Storage validates the declared MIME type. These deliberately tiny bytes
@@ -53,13 +61,24 @@ data(await photos.remove([objectPath]),"remove synthetic photo");
 data(await photos.upload(objectPath,backup,{contentType:"image/jpeg"}),"restore private photo bytes");
 const restored=await data(await second.storage.from(bucket).download(objectPath),"read restored private photo").arrayBuffer();
 assert.deepEqual(new Uint8Array(restored),bytes);
+data(await a.sdk.from("profiles").update({avatar_path:objectPath}).eq("id",a.user.id),"link active profile photo");
+assert.deepEqual(data(await b.sdk.from("profiles").select("id").eq("id",a.user.id),"profile isolation"),[]);
 const recovery=client();
 const {properties}=data(await admin.auth.admin.generateLink({type:"recovery",email:a.email}),"make recovery token");
 data(await recovery.auth.verifyOtp({type:"recovery",token_hash:properties.hashed_token}),"verify recovery token");
 data(await recovery.auth.updateUser({password:replacement}),"reset password");
 data(await client().auth.signInWithPassword({email:a.email,password:replacement}),"sign in after password reset");
-data(await photos.remove([objectPath]),"remove synthetic photo before account deletion");
+data(await admin.storage.from(bucket).remove([objectPath]),"remove active synthetic photo before account deletion");
+assert.deepEqual(data(await admin.storage.from(bucket).list(a.user.id),"verify photo removal"),[]);
 data(await admin.auth.admin.deleteUser(a.user.id),"delete synthetic account");
-assert.deepEqual(data(await admin.from("workout_log").select("id").eq("user_id",a.user.id),"verify workout cascade"),[]);
+for(const [table,owner] of [
+  ["profiles","id"],["workout_log","user_id"],["gym_attendance","user_id"],
+  ["exercise_progress","user_id"],["meal_plans","user_id"],
+]){
+  assert.deepEqual(data(await admin.from(table).select(owner).eq(owner,a.user.id),"verify cascade in "+table),[]);
+  if(table!=="workout_log"){
+    assert.equal(data(await b.sdk.from(table).select(owner).eq(owner,b.user.id),"verify second owner retained in "+table).length,1);
+  }
+}
 data(await admin.auth.admin.deleteUser(b.user.id),"delete second synthetic account");
 console.log("PASS disposable Supabase Auth recovery, two-client sync, owner isolation, private photo restore and account cascade");
