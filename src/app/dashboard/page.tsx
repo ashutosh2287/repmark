@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAccountProfile } from "@/components/AccountProfile";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import InstallRepmark from "@/components/InstallRepmark";
+import ActivityOverview from "@/components/ActivityOverview";
 import { AnimatedNumber } from "@/components/MotionEffects";
 import { useSession } from "@supabase/auth-helpers-react";
 import { useEffect, useMemo, useState } from "react";
@@ -135,6 +136,7 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
       </section>
       {(workoutError||error) && <div role="status" className="gym-card flex flex-wrap items-center gap-2">{[workoutError,error].filter(Boolean).join(" ")} <button className="gym-secondary" onClick={()=>setRefresh(v=>v+1)}>Retry</button></div>}
       <TrainingOverview workouts={workouts} camera={history} loading={workoutLoading} cameraLoading={loading} cameraError={!!error}/>
+      <ActivityOverview userId={userId}/>
       <section className="gym-card gym-hero"><div className="max-w-md"><h2 className="!text-3xl">Ready for your next workout?</h2><p className="text-zinc-300 mt-2 mb-5">Log sets, reps, weight and time in your daily workout history.</p><div className="flex flex-wrap gap-2"><Link className="gym-primary" href="/workouts">{hasDraft ? "Resume workout →" : "Log workout →"}</Link>{hasDraft && <button className="gym-secondary" onClick={discardWorkout}>Discard workout</button>}<Link className="gym-secondary" href="/form-coach">Open Form Trainer</Link></div><InstallRepmark/>{!!todayCount && <p className="mt-3 text-sm text-zinc-400">{todayCount} {todayCount===1?"workout":"workouts"} logged today</p>}</div></section>
       <div className="gym-dashboard-layout grid lg:grid-cols-[1.6fr_1fr] gap-4">
         <section className="gym-card"><h2>Weekly activity</h2><p className="gym-subtitle">Reps recorded over the last 7 days</p><div className="h-48 flex items-end gap-3 mt-6 border-b border-zinc-700 pb-2">{days.map((day,index) => <div key={index} className="gym-chart-column flex-1 h-full flex flex-col justify-end items-center gap-2 min-w-0"><span className="text-xs text-zinc-300"><AnimatedNumber value={day.value} /></span><div className="gym-chart-bar w-full max-w-12 rounded-t-md bg-orange-500" title={day.label + ": " + day.value + " reps"} style={{height: Math.max(3, day.value/maxReps*75)+"%"}}/><span className="text-xs text-zinc-400">{day.label}</span></div>)}</div></section>

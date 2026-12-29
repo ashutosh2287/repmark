@@ -55,6 +55,10 @@ async function fixture(){
         if(dropNextSave){dropNextSave=false;return r.abort("failed");}
         json=entry;
       }
+      else if(r.request().method()==="DELETE"){
+        saved=saved.filter(row=>row.workout.id!==url.searchParams.get("id"));
+        return r.fulfill({status:204});
+      }
       else json={items:saved,more:false};
     }else if(url.pathname.endsWith("/user"))json=user;
     return r.fulfill({json});
@@ -302,6 +306,19 @@ try{
   }
 
   {
+    const {c,a,button,until,getSaved}=await fixture();
+    try{
+      await button(a,"Mark done").click();
+      await button(a,"Finish workout").click();
+      await until(a,state=>state?.draft===null&&state.entries.length===1&&!state.entries[0].pending);
+      await button(a,"Delete day's workouts").click();
+      await a.getByRole("button",{name:"Permanently delete selected records"}).click();
+      await until(a,state=>state?.entries.length===0);
+      assert.equal(getSaved().length,0);
+      console.log("PASS date-level workout deletion removes saved history");
+    }finally{await c.close();}
+  }
+  {
     const {c,a}=await fixture();
     try {
       let submitted=0;
@@ -410,7 +427,7 @@ try{
   {
     const {c,device}=await fixture();
     await c.close();
-    const routes=["signin","register","dashboard","workouts","nutrition","coach","form-coach","privacy"];
+    const routes=["signin","register","dashboard","workouts","nutrition","coach","form-coach","activity","privacy"];
     for (const theme of ["light","dark"]) {
       for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
         const context=await device();
@@ -433,7 +450,7 @@ try{
         } finally {await context.close();}
       }
     }
-    console.log("PASS 32 settled accessibility scans in both themes and viewport sizes");
+    console.log("PASS 36 settled accessibility scans in both themes and viewport sizes");
   }
 
 }finally{

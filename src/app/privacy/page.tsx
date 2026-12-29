@@ -8,12 +8,13 @@ export default function PrivacyPage(){
     <Link href="/signin" aria-label="Repmark sign in"><RepmarkBrand className="w-40"/></Link>
     <header><h1 className="gym-title">Privacy and your data</h1><p className="gym-subtitle">How Repmark uses your information and the controls available in your workspace.</p></header>
     <section className="gym-card space-y-3"><h2>Account and fitness records</h2>
-      <p>Your email, display name, fitness profile, optional photo, completed workouts, gym check-ins, saved meal plans and saved camera session totals are stored using Supabase. Repmark uses them for sign-in, fitness features and synchronization across devices.</p>
+      <p>Your email, display name, fitness profile, optional photo, completed workouts, gym check-ins, walking activity and walking goals, saved meal plans and saved camera session totals are stored using Supabase. Repmark uses them for sign-in, fitness features and synchronization across devices.</p>
       <p>Your profile measurements and goals help calculate estimates and personalize the workspace. These estimates are general fitness information.</p>
     </section>
     <section className="gym-card space-y-3"><h2>Information on this device</h2>
       <p>Repmark stores unfinished workouts, pending changes, recovered workout edits, favorites, nutrition preferences, meal check-offs, saved Coach chats and personal Form Trainer calibration and history in your browser. Some of these records are device-specific.</p>
       <p>Form Trainer uses your camera after you grant permission. The standard tracking flow processes pose measurements in the browser and can save session totals to your account. Optional development data collection exports consented measurements separately.</p>
+      <p>Walking tracking uses location and motion only during a walk after permission. Repmark saves step and distance totals and local walk drafts. Raw location coordinates are processed for distance and are discarded rather than saved as routes.</p>
     </section>
     <section className="gym-card space-y-3"><h2>Services used</h2>
       <p>Vercel hosts the website. Supabase provides authentication, database and private photo storage. When you use the hosted AI Coach, your conversation and training preferences are sent through Repmark to Groq to generate a response. Avoid entering private information in the chat unless it is necessary.</p>
@@ -24,6 +25,7 @@ export default function PrivacyPage(){
         <li>In Profile → Account, choose Clear this device and sign out to remove local drafts, unsynced records, and preferences for your account on this browser.</li>
         <li>In Profile, update your measurements or remove your photo. Changes are saved when you choose Save changes.</li>
         <li>Use the available History and saved-plan controls to remove workouts and meal plans, and Saved responses to remove saved Coach answers.</li>
+        <li>In Activity, edit or delete saved walking records and export walking activity and goals.</li>
       </ul>
       <p>Exported files contain fitness information. Keep them private. Clearing browser storage can remove local drafts and preferences, so export or sync important records first.</p>
     </section>

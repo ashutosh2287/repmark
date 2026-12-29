@@ -129,3 +129,20 @@ test("device cleanup recognizes only this account's workout and preference keys"
   for(const key of ["repmark-attendance:user-b","ai-gym:nutrition:user-aa:2026-12-28:[]","repmark-theme","sb-127-auth-token"])
     assert.equal(isAccountStorageKey(key,owner),false);
 });
+
+const {activityTotals,acceptLocation}=require("../src/lib/activity.ts");
+test("daily activity totals do not double count recorded walks",()=>{
+  const date="2026-12-28";
+  const walk={activity_date:date,scope:"walk",steps:1000,distance_m:700,duration_ms:600000};
+  const daily={activity_date:date,scope:"daily",steps:4000,distance_m:null,duration_ms:0};
+  assert.deepEqual(activityTotals([walk,daily],date),{steps:4000,distance:700,duration:600000,walks:1,fullDay:true});
+  assert.equal(activityTotals([],date).steps,null);
+});
+test("walking GPS filters inaccurate readings, location jumps and tracking gaps",()=>{
+  const a={latitude:0,longitude:0,accuracy:5,timestamp:1000};
+  const b={...a,longitude:.0001,timestamp:11000};
+  assert.ok(acceptLocation(a,b).metres>10);
+  assert.equal(acceptLocation(a,{...b,accuracy:90}).metres,0);
+  assert.equal(acceptLocation(a,{...b,longitude:1}).metres,0);
+  assert.equal(acceptLocation(a,{...b,timestamp:40000}).metres,0);
+});

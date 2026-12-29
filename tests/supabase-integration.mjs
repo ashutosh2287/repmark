@@ -48,7 +48,10 @@ for(const account of [a,b]){
   data(await account.sdk.from("meal_plans").insert({
     user_id,target_calories:2000,protein_g:100,carbs_g:265,fats_g:60,meals_count:1,plan:[],
   }),"save synthetic meal plan");
+  data(await account.sdk.from("walking_activity").insert({user_id,id:randomUUID(),activity_date:payload.date,scope:"walk",mode:"manual",steps:1200,distance_m:800,duration_ms:720000,step_source:"manual",distance_source:"manual",time_zone:"UTC"}),"save synthetic walk");
+  data(await account.sdk.from("activity_goals").insert({user_id,steps:6000,distance_m:4000}),"save synthetic activity goal");
 }
+assert.deepEqual(data(await b.sdk.from("walking_activity").select("id").eq("user_id",a.user.id),"walking owner isolation"),[]);
 const bucket="profile-photos";
 const objectPath=a.user.id+"/"+randomUUID()+".jpg";
 // Storage validates the declared MIME type. These deliberately tiny bytes
@@ -104,6 +107,7 @@ assert.ok((await stale.storage.from(bucket).upload(a.user.id+"/"+randomUUID()+".
 for(const [table,owner] of [
   ["profiles","id"],["workout_log","user_id"],["gym_attendance","user_id"],
   ["exercise_progress","user_id"],["meal_plans","user_id"],
+  ["walking_activity","user_id"],["activity_goals","user_id"],
 ]){
   assert.deepEqual(data(await admin.from(table).select(owner).eq(owner,a.user.id),"verify cascade in "+table),[]);
   if(table!=="workout_log"){

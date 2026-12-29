@@ -10,6 +10,7 @@ Repmark is a fitness website for logging workouts, tracking exercise progress, p
 | --- | --- | --- |
 | **Workout Log** · `/workouts` | Log warm-ups and working sets, track each side independently, preview and reuse previous sets, edit saved workouts, and save routines. | Drafts persist on the device per account. Finished workouts queue for Supabase sync. |
 | **Dashboard** · `/dashboard` | Explore workout time, working sets, reps, and sessions by period. View body-part and exercise breakdowns and mark today's gym visit. | Training totals use completed manual logs. The final **Recorded sessions** card shows Form Trainer activity. |
+| **Activity** · `/activity` | Record walking sessions, manual daily steps and distance, walking goals, seven-day activity and history. | Foreground GPS and supported motion sensors provide estimates; manual entry works on other devices. Native all-day health synchronization is planned separately. |
 | **Nutrition** · `/nutrition` | Choose multiple goals, estimate energy and macro targets, build a meal plan, and save or export it. | Targets use the built-in calculator. Meal planning runs in the app. Saved meal plans use Supabase, and meal check-offs stay on the device. |
 | **Coach** · `/coach` | Chat about training, view workout plans, save answers on the device, and download a PDF. | The standard Coach uses Groq. The development build also offers a local Ollama chat preview using Qwen2.5:3B and a trained passage selector. |
 | **Form Trainer** · `/form-coach` | Track reps, sets, and joint angles with MoveNet, calibrate movement, use voice cues, and review session ratings. | Rating history and personal recognition examples stay in the browser. Session totals can be saved to Supabase. On-camera candidate analysis and stable-arm tracking are development previews. |
@@ -24,6 +25,12 @@ Repmark is a fitness website for logging workouts, tracking exercise progress, p
 2. To reuse the most recent earlier session for that movement, select **Show previous sets**. Review the table, then choose **Copy these sets**. The copied reps, weights, sides, and warm-up labels are ready to use. Mark each set done as you complete it. If today's exercise already has entries, **Append previous sets** preserves them.
 3. For timing, tap **Start set** (or **Start warm-up**) and then **Done**. Rest timing starts after completion. History counts a gap as regular-set rest when both sets are regular sets of the same exercise. The whole-workout timer includes setup and transitions. **Pause workout** or **Save for later** pauses it. The standalone stopwatch has its own laps and controls.
 4. Choose **Finish workout** to save. To correct a previous entry, open **History → workout → Edit → Change exercise**, choose the replacement, then **Apply change → Save changes**. The correction keeps the logged sets and timing. For an accidental start, choose **Exit workout → Discard workout**.
+
+5. To remove test workouts for a specific date, select the date in Today or expand it in History and choose **Delete day's workouts**. Confirm which workouts to remove and whether to clear that date's gym attendance. Changes use the existing pending-delete synchronization path.
+
+## Walking activity
+
+Open the Walking activity card on Dashboard. Choose outdoor or indoor mode, start a walk and keep the web app visible. Pause, resume, finish and review the recorded steps and distance before saving. You can also enter walking sessions or full-day totals manually, set goals, edit history and export activity. Full-day entries take precedence over the recorded walks for the corresponding metric, avoiding double counting. Walking metrics stay separate from gym attendance and workout sets. See [activity implementation plan](ACTIVITY_TRACKING_PLAN.md) for the later native integration.
 
 ## Reading your training history
 

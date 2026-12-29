@@ -66,6 +66,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [perSide,setPerSide] = useState(false);
   const [unit,setUnit] = useState<"kg"|"lb">("kg");
   const [exitOpen,setExitOpen] = useState(false);
+  const [deleteDay,setDeleteDay] = useState<{date:string;rows:LocalWorkout[];selected:string[];clearVisit:boolean}|null>(null);
   const reducedMotion = useReducedMotion();
   const attendance = useAttendance();
   const favoritesKey = `repmark-favorites:${user}`;
@@ -386,6 +387,26 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       if(removed)void sync();
     } catch { setMessage("Could not persist the deletion on this device."); }
   }
+  function openDayDeletion(day:string) {
+    const rows=current.current.entries.filter(row=>row.pending!=="delete"&&row.workout.kind==="session"&&row.workout.date===day);
+    setDeleteDay({date:day,rows,selected:rows.map(row=>row.workout.id),clearVisit:attendance.visits.has(day)});
+  }
+  async function confirmDayDeletion() {
+    if(!deleteDay || busy)return;
+    const {date:day,rows,selected,clearVisit}=deleteDay;
+    const latest=current.current.entries.filter(row=>row.pending!=="delete"&&row.workout.kind==="session"&&row.workout.date===day);
+    if(!sameValue(rows,latest)) {setMessage("The workouts for this date changed. Review the day again before deleting.");openDayDeletion(day);return;}
+    const ids=new Set(selected);
+    if(!ids.size && !clearVisit)return;
+    if(!await commit(state=>({...state,entries:state.entries.map(row=>ids.has(row.workout.id)&&row.workout.kind==="session"&&row.workout.date===day?{...row,pending:"delete" as const}:row)})))return;
+    if(clearVisit)attendance.mark(day,false);
+    const next={...favorites,workouts:favorites.workouts.filter(id=>!ids.has(id))};
+    setFavorites(next);
+    try{localStorage.setItem(favoritesKey,JSON.stringify(next));}catch{}
+    setDeleteDay(null);
+    setMessage("Selected date records removed on this device. "+(navigator.onLine?"Syncing to your account…":"Waiting for connection."));
+    void sync();
+  }
   function resolveRecovery(recovery:DraftRecovery,restore:boolean) {
     if(restore && draft){setMessage("Finish or discard the current draft before opening recovered edits.");return;}
     if(!restore && !window.confirm("Delete these recovered edits?"))return;
@@ -625,6 +646,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             <label className="gym-field">Workout date<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
             <button className="gym-primary" onClick={()=>begin("session")}>{pickedDate===localDate() ? "Start workout" : "Log past workout"}</button>
             <button type="button" className="gym-secondary" disabled={pickedDate>localDate()} onClick={()=>attendance.mark(pickedDate,!attendance.visits.has(pickedDate))}>{attendance.visits.has(pickedDate)?"Clear gym visit":"Mark gym visit"}</button>
+            {(sessions.some(row=>row.workout.date===pickedDate)||attendance.visits.has(pickedDate))&&<button type="button" className="gym-secondary" onClick={()=>openDayDeletion(pickedDate)}>Delete day&apos;s workouts</button>}
           </div>
           <div className="gym-workout-days" aria-label="Last seven days">{Array.from({length:7},(_,i)=>{
             const d=new Date();d.setDate(d.getDate()-6+i);const day=localDate(d);
@@ -669,7 +691,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             </div></details>
             {historyDays.length ? <div className="gym-history-days">{historyDays.map(day=><details key={day.date} className="gym-history-day">
               <summary><strong>{formatDate(day.date)}, {day.date.slice(0,4)}</strong><span>{day.rows.length} {day.rows.length===1?"workout":"workouts"}</span><span className="gym-history-tags">{[...day.parts].join(" · ") || "No tagged working sets"}</span></summary>
-              <div>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
+              <div><button type="button" className="gym-secondary my-2" onClick={()=>openDayDeletion(day.date)}>Delete day&apos;s workouts</button>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
                 <summary>{row.workout.title} · {workoutDuration(row.workout)}{row.pending ? " · Pending sync" : ""}</summary>
                 <div className="mt-2 flex gap-2 items-center"><FavoriteButton name={row.workout.title} pressed={favorites.workouts.includes(row.workout.id)} onToggle={()=>toggleFavorite("workouts",row.workout.id)}/><span className="text-sm text-zinc-400">{row.workout.exercises.length} exercises</span></div>
                 {workoutDetails(row)}{workoutActions(row)}
@@ -695,6 +717,13 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </section>}
       </>}
     </>}
+    {deleteDay&&<TrainingSheet title={"Delete records for "+new Date(deleteDay.date+"T12:00:00").toLocaleDateString(undefined,{dateStyle:"full"})} onClose={()=>setDeleteDay(null)} actions={<button className="gym-secondary" disabled={busy||(!deleteDay.selected.length&&!deleteDay.clearVisit)} onClick={()=>void confirmDayDeletion()}>Permanently delete selected records</button>}>
+      <div className="space-y-3 p-3"><p className="gym-subtitle">Select workouts to remove from history and training totals. This includes workouts hidden by your filters.</p>
+        {deleteDay.rows.map(row=><label className="gym-filter-check" key={row.workout.id}><input type="checkbox" checked={deleteDay.selected.includes(row.workout.id)} onChange={e=>setDeleteDay(current=>current&&({...current,selected:e.target.checked?[...current.selected,row.workout.id]:current.selected.filter(id=>id!==row.workout.id)}))}/>{row.workout.title} · {row.workout.exercises.length} exercises · {workoutDuration(row.workout)}</label>)}
+        <label className="gym-filter-check"><input type="checkbox" checked={deleteDay.clearVisit} onChange={e=>setDeleteDay(current=>current&&({...current,clearVisit:e.target.checked}))}/>Clear gym attendance for this date</label>
+        <p className="gym-subtitle">Saved routines and other dates remain available.</p>
+      </div>
+    </TrainingSheet>}
   </div>;
 }
 
