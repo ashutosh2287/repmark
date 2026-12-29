@@ -12,7 +12,8 @@ import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type Sa
 import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank, type ExerciseCategory } from "@/lib/exercise-catalog";
 import { exerciseBodyPart, groupWorkoutHistory, movementKey, previousExerciseSessions, type PreviousExerciseSession } from "@/lib/workout-history";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
-import { fetchWorkoutHistory, mergeWorkoutHistory, emptyLog, workoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
+import { sameValue } from "@/lib/workout-merge";
+import { fetchWorkoutHistory, emptyLog, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type DraftRecovery } from "@/lib/workout-storage";
 
 const blankSet = (side?: WorkoutSet["side"], warmup?: true): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {}),...(warmup ? {warmup} : {})});
 const formatDate = (date: string) => new Date(date+"T12:00:00").toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
@@ -37,6 +38,9 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const current = useRef(emptyLog);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
   const syncing = useRef(false);
+  const queued=useRef(0);
+  const channel=useRef<BroadcastChannel|null>(null);
+  const unsaved=useRef<WorkoutLogState|null>(null);
   const [ready,setReady] = useState(false);
   const [busy,setBusy] = useState(false);
   const [storageError,setStorageError] = useState("");
@@ -79,60 +83,147 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     catch { setMessage("Favorites could only be saved for this visit."); }
   }
 
-  const commit = useCallback((update:(previous:WorkoutLogState)=>WorkoutLogState) => {
-    const next = update(current.current);
-    current.current = next;
-    setLog(next);
-    const stored = writes.current.catch(()=>undefined).then(()=>workoutStorage(user,"put",next));
-    writes.current = stored;
-    void stored.then(()=>setStorageError(""),()=>setStorageError("Browser storage could not save this change. Keep this screen open and try again."));
+  const publish=useCallback((state:WorkoutLogState)=>{
+    current.current=state;
+    setLog(state);
+  },[]);
+  const commit=useCallback((update:(previous:WorkoutLogState)=>WorkoutLogState)=>{
+    const base=current.current;
+    const proposed=update(base);
+    publish(proposed);
+    const ticket=++queued.current;
+    const stored=writes.current.catch(()=>undefined).then(async()=>{
+      if(unsaved.current) return false;
+      try {
+        const result=await persistWorkoutChange(user,base,proposed);
+        if(queued.current===ticket) publish(result.state);
+        channel.current?.postMessage("changed");
+        if(result.conflict) setStorageError("Another tab changed this workout. Review any recovered edits below and retry the action if needed.");
+        else setStorageError("");
+        return !result.conflict;
+      } catch {
+        unsaved.current=base;
+        setStorageError("Browser storage could not save your changes. Keep this screen open and retry.");
+        return false;
+      }
+    });
+    writes.current=stored;
     return stored;
-  },[user]);
+  },[user,publish]);
 
+  async function retryStorage() {
+    await writes.current;
+    const base=unsaved.current;
+    if(!base)return;
+    const proposed=current.current;
+    unsaved.current=null;
+    publish(base);
+    await commit(()=>proposed);
+  }
+
+  // Cloud operations mutate the latest durable state rather than writing a
+  // cached editor snapshot. A stale response cannot acknowledge a newer edit.
   const sync = useCallback(async () => {
     if (syncing.current || !navigator.onLine) return;
-    syncing.current = true;
+    syncing.current=true;
     setBusy(true);
-    try {
-      const headers = {Authorization:"Bearer "+token,"Content-Type":"application/json"};
-      let conflict = false;
-      for (const entry of current.current.entries.filter(row=>row.pending)) {
-        const method = entry.pending === "delete" ? "DELETE" : entry.version ? "PUT" : "POST";
-        const suffix = method === "POST" ? "" : "?id="+entry.workout.id;
-        const result = await fetch("/api/workouts"+suffix,{
-          method, headers:{...headers,"If-Match":String(entry.version)}, cache:"no-store", signal:AbortSignal.timeout(12000),
-          body:method==="DELETE" ? undefined : JSON.stringify(entry.workout),
+    async function run(){
+      await writes.current;
+      if(unsaved.current) return;
+      const generation=current.current.generation;
+      const headers={Authorization:"Bearer "+token,"Content-Type":"application/json"};
+      const read=()=>workoutStorage<WorkoutLogState|undefined>(user,"get").then(state=>state??emptyLog);
+      const atomic=async(update:(state:WorkoutLogState)=>WorkoutLogState)=>{
+        const ticket=queued.current;
+        await updateWorkoutStorage(user,state=>{
+          if(state.generation!==generation)throw Error("This local workout session has ended.");
+          return update(state);
         });
-        if (result.status===409 || result.status===412) {
-          conflict = true;
-          await commit(state=>({...state,entries:state.entries.map(row=>row.workout.id===entry.workout.id ? {...row,conflict:true} : row)}));
+        await writes.current;
+        const latest=await read();
+        if(ticket===queued.current && !unsaved.current)publish(latest);
+        channel.current?.postMessage("changed");
+      };
+      let conflict=false;
+      const initial=await read();
+      if(initial.generation!==generation)return;
+      for(const entry of initial.entries.filter(row=>row.pending)){
+        const currentRow=(await read()).entries.find(row=>row.workout.id===entry.workout.id);
+        if(!sameValue(currentRow,entry))continue;
+        let version=entry.version;
+        if(entry.pending==="delete" && !version){
+          const remote=(await fetchWorkoutHistory(token)).find(row=>row.workout.id===entry.workout.id);
+          if(!remote){
+            await atomic(state=>({...state,entries:state.entries.filter(row=>!sameValue(row,entry))}));
+            continue;
+          }
+          version=remote.version;
+        }
+        const method=entry.pending==="delete"?"DELETE":entry.version?"PUT":"POST";
+        const suffix=method==="POST"?"":"?id="+entry.workout.id;
+        const result=await fetch("/api/workouts"+suffix,{method,headers:{...headers,"If-Match":String(version)},cache:"no-store",signal:AbortSignal.timeout(12000),
+          body:method==="DELETE"?undefined:JSON.stringify(entry.workout)});
+        if(result.status===409 || result.status===412){
+          conflict=true;
+          await atomic(state=>({...state,entries:state.entries.map(row=>sameValue(row,entry)?{...row,conflict:true}:row)}));
           continue;
         }
-        if (!result.ok) throw new Error((await result.json().catch(()=>null))?.error ?? "Cloud sync is unavailable.");
-        const saved: SavedWorkout | null = method==="DELETE" ? null : await result.json();
-        await commit(state=>({...state,entries:state.entries.flatMap(row=>
-          row.workout.id !== entry.workout.id ? [row] : saved ? [saved] : [])}));
+        if(!result.ok)throw new Error((await result.json().catch(()=>null))?.error??"Cloud sync is unavailable.");
+        const saved:SavedWorkout|null=method==="DELETE"?null:await result.json();
+        await atomic(state=>({...state,entries:state.entries.flatMap(row=>{
+          if(row.workout.id!==entry.workout.id)return [row];
+          if(sameValue(row,entry))return saved?[saved]:[];
+          // A newer pending update must remain queued. Acknowledging the
+          // earlier version only advances its base version when possible.
+          if(saved && row.pending && row.version===entry.version)return [{...row,version:saved.version}];
+          return [row];
+        })}));
       }
+      const beforeFetch=await read();
       const server=await fetchWorkoutHistory(token);
-      await commit(state=>({...state,entries:mergeWorkoutHistory(server,state.entries)}));
-      setSyncMessage(conflict ? "Some workouts need a sync decision." : "Synced");
-    } catch (error) {
-      setSyncMessage(error instanceof Error ? error.message : "Cloud sync is unavailable.");
-    } finally {
-      syncing.current = false;
-      setBusy(false);
+      await atomic(state=>{
+        const merged=new Map(server.map(row=>[row.workout.id,row as LocalWorkout]));
+        for(const row of state.entries){
+          const before=beforeFetch.entries.find(item=>item.workout.id===row.workout.id);
+          if(row.pending || !sameValue(before,row))merged.set(row.workout.id,row);
+        }
+        for(const before of beforeFetch.entries)if(!state.entries.some(row=>row.workout.id===before.workout.id))merged.delete(before.workout.id);
+        return {...state,entries:[...merged.values()]};
+      });
+      setSyncMessage(conflict?"Some workouts need a sync decision.":"Synced");
     }
-  },[commit,token]);
+    try{
+      if(navigator.locks)await navigator.locks.request("repmark-workout-sync:"+user,run);
+      else await run();
+    }catch(error){setSyncMessage(error instanceof Error?error.message:"Cloud sync is unavailable.");}
+    finally{syncing.current=false;setBusy(false);}
+  },[user,token,publish]);
 
   useEffect(()=>{
     let cancelled = false;
-    workoutStorage<WorkoutLogState | undefined>(user,"get").then(state=>{
+    openWorkoutStorage(user).then(state=>{
       if (cancelled) return;
       if(state) {current.current=state;setLog(state);}
       setReady(true);
     }).catch(()=>{if(!cancelled){setStorageError("Browser storage is unavailable.");setReady(true);}});
     return ()=>{cancelled=true;};
   },[user]);
+  useEffect(()=>{
+    if(!ready)return;
+    let closed=false;
+    const refresh=async()=>{
+      const ticket=queued.current;
+      await writes.current;
+      if(unsaved.current)return;
+      const latest=await workoutStorage<WorkoutLogState|undefined>(user,"get").catch(()=>undefined);
+      if(!closed && ticket===queued.current && latest)publish(latest);
+    };
+    const bus=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("repmark-workout:"+user):null;
+    channel.current=bus;
+    if(bus)bus.onmessage=()=>void refresh();
+    window.addEventListener("focus",refresh);
+    return ()=>{closed=true;bus?.close();channel.current=null;window.removeEventListener("focus",refresh);};
+  },[ready,user,publish]);
   useEffect(()=>{
     if (!ready) return;
     void sync();
@@ -154,11 +245,9 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const activeSet = allSets.find(set=>!set.done && set.startMs !== undefined);
   const lastSet = allSets.find(set=>set.id===draft?.lastSet && set.done);
   const watch = log.stopwatch ?? {timer:{accumulated:0,runningSince:null},laps:[]};
-  function discard() {
+  async function discard() {
     if (!window.confirm("Discard this unfinished draft?")) return;
-    void commit(state=>({...state,draft:null}));
-    setExitOpen(false);
-    setMessage("Draft discarded.");
+    if(await commit(state=>({...state,draft:null}))){setExitOpen(false);setMessage("Draft discarded.");}
   }
   function changeClock(action:"pause"|"resume"|"shelve") {
     const now=Date.now();
@@ -189,11 +278,11 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const conflicts = log.entries.filter(row=>row.conflict);
   async function resolveConflict(row:LocalWorkout, keepCopy:boolean) {
     if (busy) return;
-    await commit(state=>({...state,entries:state.entries.flatMap(item=>{
+    const resolved=await commit(state=>({...state,entries:state.entries.flatMap(item=>{
       if (item.workout.id!==row.workout.id) return [item];
       return keepCopy ? [{workout:{...item.workout,id:crypto.randomUUID()},version:0,pending:"save" as const}] : [];
-    })})).catch(()=>undefined);
-    void sync();
+    })}));
+    if(resolved)void sync();
   }
   const pickedDate = dateSchema.safeParse(date).success ? date : localDate();
   function edit(work:(workout:Workout)=>Workout) {
@@ -276,23 +365,35 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     const previous = current.current.entries.find(row=>row.workout.id===parsed.data.id);
     const entry:LocalWorkout = {workout:parsed.data,version:draft.version,createdAt:previous?.createdAt ?? new Date().toISOString(),pending:"save"};
     try {
-      await commit(state=>({...state,draft:null,entries:[entry,...state.entries.filter(row=>row.workout.id!==entry.workout.id)]}));
+      if(!await commit(state=>({...state,draft:null,entries:[entry,...state.entries.filter(row=>row.workout.id!==entry.workout.id)]})))return;
       setDate(entry.workout.date);
       setTab(entry.workout.kind==="routine" ? "Routines" : "Today");
       setMessage((entry.workout.kind==="session" ? "Workout finished · "+workoutDuration(entry.workout)+". " : "")+(navigator.onLine ? "Saved on this device. Syncing to your account…" : "Saved on this device. Waiting for connection."));
       void sync();
     } catch {
-      void commit(state=>({...state,draft,entries:[...state.entries.filter(row=>row.workout.id!==entry.workout.id),...(previous ? [previous] : [])]}));
+
       setMessage("The workout was not saved. Your entries are still open.");
     }
   }
   async function remove(row:LocalWorkout) {
     if (busy || !window.confirm("Delete "+row.workout.title+"?")) return;
     try {
-      await commit(state=>({...state,entries:state.entries.flatMap(item=>item.workout.id!==row.workout.id
-        ? [item] : item.version ? [{...item,pending:"delete" as const}] : [])}));
-      void sync();
+      const removed=await commit(state=>({...state,entries:state.entries.flatMap(item=>item.workout.id!==row.workout.id
+        ? [item] : [{...item,pending:"delete" as const}])}));
+      if(removed)void sync();
     } catch { setMessage("Could not persist the deletion on this device."); }
+  }
+  function resolveRecovery(recovery:DraftRecovery,restore:boolean) {
+    if(restore && draft){setMessage("Finish or discard the current draft before opening recovered edits.");return;}
+    if(!restore && !window.confirm("Delete these recovered edits?"))return;
+    const saved=structuredClone(recovery.draft);
+    const now=Date.now();
+    if(saved.timer)saved.timer=pause(saved.timer,now);
+    // A recovered snapshot is opened deliberately and saved under a new ID.
+    // This keeps a previously finished workout from being overwritten.
+    saved.workout.id=crypto.randomUUID();
+    saved.version=0;
+    void commit(state=>({...state,draft:restore?saved:state.draft,recoveries:state.recoveries?.filter(item=>item.id!==recovery.id)}));
   }
   const resting = !activeSet && lastSet?.endMs !== undefined ? Math.max(0,measured-lastSet.endMs) : null;
   const options = new Map(sessions.flatMap(row=>row.workout.exercises.flatMap(ex=>{
@@ -398,7 +499,13 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           {row.pending==="save" && <button className="gym-secondary" disabled={busy} onClick={()=>void resolveConflict(row,true)}>Keep my changes as a copy</button>}
         </div>
       </div>)}
-      {storageError && <p role="alert" className="gym-error">{storageError}</p>}
+      {storageError && <div role="alert" className="gym-error">{storageError}{unsaved.current && <button className="gym-secondary" onClick={()=>void retryStorage()}>Retry saving</button>}</div>}
+      {log.recoveries?.map(recovery=><section className="gym-card space-y-2" key={recovery.id}>
+        <h2>Recovered workout edits</h2><p>{recovery.draft.workout.title} · {new Date(recovery.capturedAt).toLocaleString()}</p>
+        <p className="gym-subtitle">A concurrent change prevented these edits from being applied. Review the recovered draft before saving it as a separate workout.</p>
+        <details><summary>View recovered sets</summary>{workoutDetails({workout:recovery.draft.workout,version:recovery.draft.version})}</details>
+        <div className="flex flex-wrap gap-2"><button className="gym-secondary" disabled={!!draft} onClick={()=>resolveRecovery(recovery,true)}>Open recovered draft</button><button className="gym-secondary" onClick={()=>resolveRecovery(recovery,false)}>Delete recovery</button></div>
+      </section>)}
       {(tab==="Today" || tab==="History") && <AttendanceSyncStatus/>}
       {message && <p role="status" className="gym-card text-sm">{message}</p>}
       <details className="gym-disclosure"><summary>Stopwatch · {formatTime(elapsed(watch.timer,clock))}</summary>

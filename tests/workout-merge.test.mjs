@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const require=createRequire(import.meta.url);
+require.extensions[".ts"]=(module,path)=>module._compile(ts.transpileModule(readFileSync(path,"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,path);
+const {mergeWorkoutChange,WorkoutConflict}=require("../src/lib/workout-merge.ts");
+const base=()=>({draft:{workout:{id:"workout",exercises:[{id:"bench",sets:[{id:"set",reps:8,loadKg:null,done:false}]}]},version:0,restUntil:0},entries:[]});
+const change=(state,patch)=>{const next=structuredClone(state);Object.assign(next.draft.workout.exercises[0].sets[0],patch);return next;};
+const set=state=>state.draft.workout.exercises[0].sets[0];
+
+test("independent fields merge in either order",()=>{
+  const before=base(), reps=change(before,{reps:11}), weight=change(before,{loadKg:30});
+  for(const [first,second] of [[reps,weight],[weight,reps]])assert.deepEqual(set(mergeWorkoutChange(before,second,first)),{id:"set",reps:11,loadKg:30,done:false});
+});
+test("same-field conflict requires a recovery decision",()=>{
+  const before=base();
+  assert.throws(()=>mergeWorkoutChange(before,change(before,{reps:11}),change(before,{reps:12})),WorkoutConflict);
+});
+test("stale edits cannot resurrect a discarded or replaced workout",()=>{
+  const before=base(), proposed=change(before,{reps:11}), replaced=base();
+  replaced.draft.workout.id="new";
+  for(const latest of [{...before,draft:null},replaced])assert.throws(()=>mergeWorkoutChange(before,proposed,latest),WorkoutConflict);
+});
+test("stale completion cannot erase another tab's edit",()=>{
+  const before=base(), latest=change(before,{reps:11});
+  assert.throws(()=>mergeWorkoutChange(before,{draft:null,entries:[{workout:before.draft.workout}]},latest),WorkoutConflict);
+});
+test("sync updates to entries survive independent draft edits",()=>{
+  const before=base(), latest={...before,entries:[{workout:{id:"saved"},version:1}]};
+  assert.deepEqual(mergeWorkoutChange(before,change(before,{reps:11}),latest).entries,latest.entries);
+});
+test("simultaneously starting different set timers is a conflict",()=>{
+  const before=base();
+  before.draft.workout.exercises[0].sets.push({id:"second",reps:8,done:false});
+  const first=change(before,{startMs:10}), second=structuredClone(before);
+  second.draft.workout.exercises[0].sets[1].startMs=20;
+  assert.throws(()=>mergeWorkoutChange(before,first,second),WorkoutConflict);
+});
+test("legacy drafts preserve unrelated attributes and pending records",()=>{
+  const before=base();
+  before.draft.restTarget=90;
+  const latest=structuredClone(before);latest.draft.restTarget=120;
+  assert.equal(mergeWorkoutChange(before,change(before,{reps:11}),latest).draft.restTarget,120);
+});
+const {trainingTotals,periodPrefix}=require("../src/lib/training-totals.ts");
+const {exerciseTimes,pause,elapsed,repeatSet}=require("../src/lib/workout-timing.ts");
+const {mergeWorkoutHistory}=require("../src/lib/workout-storage.ts");
+const {calculateNutrition}=require("../src/lib/nutrition.ts");
+
+test("mixed workouts count working sets, reps, timed holds and duration correctly",()=>{
+  const rep=(id,reps,warmup)=>({id,done:true,reps,warmup});
+  const workout={id:"a",kind:"session",date:"2026-12-31",minutes:60,exercises:[
+    {name:"Bench press",mode:"weighted",sets:[rep("w",12,true),rep("1",8),rep("2",6)]},
+    {name:"Pull-up",mode:"bodyweight",sets:[rep("3",5)]},
+    {name:"Plank",mode:"timed",sets:[{done:true,seconds:30}]}
+  ]};
+  const stats=trainingTotals([workout,{...workout,kind:"routine"}]);
+  assert.deepEqual(stats.total,{sessions:1,sets:4,reps:19,warmups:1,seconds:30});
+  assert.equal(stats.time,3600000);
+  assert.deepEqual(mergeWorkoutHistory([{workout}],[{workout:{...workout,minutes:25},pending:"save"}]).map(r=>r.workout.minutes),[25]);
+  assert.equal(mergeWorkoutHistory([{workout}],[{workout,pending:"delete"}]).filter(r=>r.pending!=="delete").length,0);
+});
+test("period boundaries include the previous calendar year",()=>{
+  for(const [period,expected] of [["Yesterday","2026-12-31"],["Last month","2026-12"],["This month","2027-01"],["This year","2027"]])
+    assert.equal(periodPrefix(period,"2027-01-01","",""),expected);
+});
+test("elapsed time, warm-up rest and copied-set behavior match the audit fixtures",()=>{
+  assert.equal(elapsed({...pause({accumulated:0,runningSince:0},12000),runningSince:60000},68000),20000);
+  const times=exerciseTimes({sets:[
+    {id:"w",done:true,warmup:true,startMs:0,endMs:30000},
+    {id:"1",done:true,startMs:60000,endMs:90000,previousSet:"w"},
+    {id:"2",done:true,startMs:150000,endMs:180000,previousSet:"1"}
+  ]});
+  assert.deepEqual([times.lifting,times.rest,times.full],[60000,60000,180000]);
+  const copied=repeatSet({done:true,startMs:12,reps:8});
+  assert.equal(copied.done,false);assert.equal(copied.startMs,undefined);assert.equal(copied.reps,8);
+});
+test("existing nutrition calculation and rounded macro energy match the audit fixture",()=>{
+  const n=calculateNutrition({age:30,sex:"male",heightCm:180,weightKg:80,activity:"sedentary",goal:"maintain_weight",energyMethod:"mifflin"});
+  assert.deepEqual([n.bmr,n.tdee,n.targetCal],[1780,2136,2136]);
+  assert.ok(Math.abs(n.proteinG*4+n.carbsG*4+n.fatsG*9-n.targetCal)<=5);
+});

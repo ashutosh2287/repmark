@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:workout": "node --test tests/workout-merge.test.mjs",
+    "test:browser": "node tests/workout-browser.mjs"
   },
   "dependencies": {
     "@mediapipe/pose": "^0.5.1675469404",
@@ -45,6 +47,7 @@
     "eslint": "^9",
     "eslint-config-next": "15.5.31",
     "next-pwa": "^5.6.0",
+    "playwright": "1.63.0",
     "postcss": "^8.5.6",
     "tailwindcss": "^4",
     "typescript": "^5"

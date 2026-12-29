@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { randomUUID as id } from "node:crypto";
+import { chromium } from "playwright";
+
+const listener=createServer();
+await new Promise((resolve,reject)=>{listener.once("error",reject);listener.listen(0,"127.0.0.1",resolve);});
+const port=listener.address().port;
+await new Promise(resolve=>listener.close(resolve));
+const base="http://127.0.0.1:"+port;
+const production=process.env.REPMARK_TEST_PRODUCTION==="1";
+const server=spawn(process.execPath,["node_modules/next/dist/bin/next",production?"start":"dev","--hostname","127.0.0.1","--port",String(port)],{
+  env:{...process.env,NEXT_PUBLIC_SUPABASE_URL:"http://127.0.0.1:50998",NEXT_PUBLIC_SUPABASE_ANON_KEY:"test-placeholder",GROQ_API_KEY:"",REPMARK_BUILD_DIR:production?".next":".next-regression",NEXT_TELEMETRY_DISABLED:"1"},stdio:"inherit"
+});
+let browser;
+async function waitForServer(){
+  for(let i=0;i<120;i++){
+    try {if((await fetch(base+"/signin",{signal:AbortSignal.timeout(2000)})).ok)return;}catch{}
+    await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  throw Error("Isolated test server did not start.");
+}
+async function fixture(){
+  const c=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
+  const user={id:id(),aud:"authenticated",role:"authenticated",email:"fixture@example.test",app_metadata:{},user_metadata:{}};
+  await c.addCookies([{url:base,name:"aigym_user",value:user.id}]);
+  await c.addInitScript(user=>{
+    // Disable the optional notification path to exercise true stale-tab writes.
+    window.BroadcastChannel=undefined;
+    localStorage.setItem("sb-127-auth-token",JSON.stringify({access_token:"fixture",refresh_token:"fixture",expires_at:Math.floor(Date.now()/1000)+3600,token_type:"bearer",user}));
+  },user);
+  let saved=[];
+  await c.route("**/*",async r=>{
+    const url=new URL(r.request().url());
+    if(url.origin!==base)return r.abort();
+    if(!url.pathname.startsWith("/api/"))return r.continue();
+    let json=[];
+    if(url.pathname==="/api/workouts"){
+      if(r.request().method()==="POST"){const workout=r.request().postDataJSON();const entry={workout,version:1};saved=[entry,...saved.filter(row=>row.workout.id!==workout.id)];json=entry;}
+      else json={items:saved,more:false};
+    }else if(url.pathname.endsWith("/user"))json=user;
+    return r.fulfill({json});
+  });
+  const a=await c.newPage(),b=await c.newPage();
+  a.setDefaultTimeout(15000);b.setDefaultTimeout(15000);
+  // Keep stale tabs independent even if the browser focuses a different page.
+  await c.addInitScript(()=>window.addEventListener("focus",e=>e.stopImmediatePropagation(),true));
+  const button=(p,name)=>p.getByRole("button",{name,exact:true});
+  const reps=p=>p.getByLabel("Reps",{exact:true});
+  const weight=p=>p.getByLabel("Weight (kg)",{exact:true});
+  const read=p=>p.evaluate(async userId=>new Promise((resolve,reject)=>{
+    const open=indexedDB.open("ai-gym-workout-log",1);
+    open.onsuccess=()=>{const db=open.result,tx=db.transaction("accounts","readonly"),req=tx.objectStore("accounts").get(userId);tx.oncomplete=()=>{db.close();resolve(req.result)};tx.onabort=()=>reject(tx.error);};
+    open.onerror=()=>reject(open.error);
+  }),user.id);
+  const until=async(p,predicate)=>{
+    for(let i=0;i<100;i++){const state=await read(p);if(predicate(state))return state;await new Promise(resolve=>setTimeout(resolve,50));}
+    throw Error("Expected durable state was not reached.");
+  };
+  await a.goto(base+"/workouts");
+  await button(a,"Start workout").click();
+  await a.getByRole("combobox",{name:"Exercise name",exact:true}).fill("Bench press");
+  await a.getByRole("option",{name:"Bench press",exact:true}).click();
+  await button(a,"Add exercise").click();
+  await reps(a).fill("8");
+  await until(a,s=>s?.draft?.workout.exercises[0]?.sets[0].reps===8);
+  await b.goto(base+"/workouts");await reps(b).waitFor();
+  await a.getByText("Synced",{exact:true}).waitFor();
+  await b.getByText("Synced",{exact:true}).waitFor();
+  return {c,a,b,reps,weight,button,until,read};
+}
+try{
+  await waitForServer();
+  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROME_PATH||undefined});
+  for(const reverse of [false,true]){
+    const {c,a,b,reps,weight,until}=await fixture();
+    try{
+      if(reverse){await weight(b).fill("30");await until(b,s=>s?.draft?.workout.exercises[0].sets[0].loadKg===30);await reps(a).fill("11");}
+      else{await reps(a).fill("11");await until(a,s=>s?.draft?.workout.exercises[0].sets[0].reps===11);await weight(b).fill("30");}
+      await until(a,s=>{const set=s?.draft?.workout.exercises[0].sets[0];return set?.reps===11&&set.loadKg===30;});
+      await a.reload();await reps(a).waitFor();assert.equal(await reps(a).inputValue(),"11");assert.equal(await weight(a).inputValue(),"30");
+      console.log("PASS concurrent independent edits",reverse?"weight first":"reps first");
+    }finally{await c.close();}
+  }
+  {
+    const {c,a,b,reps,button,until}=await fixture();
+    try{
+      await reps(a).fill("11");await until(a,s=>s?.draft?.workout.exercises[0].sets[0].reps===11);
+      assert.equal(await reps(b).inputValue(),"8","Second editor must retain its stale fixture before the competing edit.");
+      await reps(b).fill("12");
+      const state=await until(b,s=>s?.recoveries?.length>0);
+      assert.equal(state.draft.workout.exercises[0].sets[0].reps,11);
+      assert.equal(state.recoveries[0].draft.workout.exercises[0].sets[0].reps,12);
+      await b.reload();await b.getByText("Recovered workout edits",{exact:true}).waitFor();
+      await button(b,"Exit workout").click();b.once("dialog",d=>d.accept());await button(b,"Discard workout").click();
+      await button(b,"Open recovered draft").click();await until(b,s=>s?.draft?.workout.exercises[0].sets[0].reps===12);
+      console.log("PASS conflict review survives reload and can be opened explicitly");
+    }finally{await c.close();}
+  }
+  {
+    const {c,a,b,button,reps,until}=await fixture();
+    try{
+      await button(a,"Exit workout").click();a.once("dialog",d=>d.accept());await button(a,"Discard workout").click();await until(a,s=>s?.draft===null);
+      await reps(b).fill("11");const state=await until(b,s=>s?.recoveries?.length>0);
+      assert.equal(state.draft,null);assert.equal(state.recoveries[0].draft.workout.exercises[0].sets[0].reps,11);
+      console.log("PASS stale edit after discard retains recovery without resurrecting draft");
+    }finally{await c.close();}
+  }
+  {
+    const {c,a,b,button,until}=await fixture();
+    try{
+      await button(a,"Mark done").click();
+      await until(a,s=>s?.draft?.workout.exercises[0].sets[0].done);
+      await b.reload();await button(b,"✓ Done").waitFor();await b.getByText("Synced",{exact:true}).waitFor();
+      // Both editors have the same completed draft before one finishes.
+      await button(a,"Finish workout").click();
+      await until(a,s=>s?.draft===null && s.entries.length===1);
+      await button(b,"Finish workout").click();
+      const state=await until(b,s=>s?.draft===null && s.entries.length===1 && s.recoveries?.length>0);
+      assert.equal(state.entries.length,1);
+      console.log("PASS two tabs finishing one workout keep one saved entry");
+      // The ordinary logging workflow remains available after the conflict.
+      await button(a,"Start workout").click();
+      await a.getByRole("combobox",{name:"Exercise name",exact:true}).fill("Bench press");
+      await a.getByRole("option",{name:"Bench press",exact:true}).click();
+      await button(a,"Show previous sets").click();
+      await button(a,"Copy these sets").click();
+      await button(a,"Start set").click();
+      await button(a,"Pause workout").click();
+      await button(a,"Resume workout").click();
+      await a.getByRole("button",{name:/^Done ·/}).click();
+      await until(a,s=>s?.draft?.workout.exercises[0].sets[0].done);
+      await button(a,"Finish workout").click();
+      await until(a,s=>s?.draft===null && s.entries.length===2);
+      console.log("PASS previous-set copy, timing, pause/resume and next workout save");
+    }finally{await c.close();}
+  }
+
+}finally{
+  await browser?.close();server.kill();
+}

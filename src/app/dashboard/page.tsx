@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import TrainingOverview,{type CameraRecord} from "@/components/TrainingOverview";
 import { trainingTotals } from "@/lib/training-totals";
 import { localDate,type Workout } from "@/lib/workout-log";
-import { fetchWorkoutHistory,mergeWorkoutHistory,workoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
+import { fetchWorkoutHistory,mergeWorkoutHistory,workoutStorage,updateWorkoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
 
 export default function DashboardPage() {
   const session=useSession();
@@ -70,9 +70,15 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
   },[token,refresh]);
 
   async function discardWorkout() {
-    if (!userId || !window.confirm("Discard the unfinished workout on this device?")) return;
+    if(!userId)return;
     try {
-      await workoutStorage(userId,"discardDraft");
+      const before=await workoutStorage<WorkoutLogState|undefined>(userId,"get");
+      if(!before?.draft || !window.confirm("Discard the unfinished workout on this device?"))return;
+      await updateWorkoutStorage(userId,state=>{
+        if(JSON.stringify(state.draft)!==JSON.stringify(before.draft))throw new Error("Workout changed.");
+        return {...state,draft:null};
+      });
+      if(typeof BroadcastChannel!=="undefined"){const bus=new BroadcastChannel("repmark-workout:"+userId);bus.postMessage("changed");bus.close();}
       setHasDraft(false);
     } catch { setWorkoutError("Could not discard the workout. Please try again."); }
   }

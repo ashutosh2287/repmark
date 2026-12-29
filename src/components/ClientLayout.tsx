@@ -43,7 +43,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     if (user) {
       try {
         const stored = await workoutStorage<WorkoutLogState | undefined>(user.id,"get");
-        if ((stored?.draft || stored?.entries.some(row=>row.pending)) &&
+        if ((stored?.draft || stored?.recoveries?.length || stored?.entries.some(row=>row.pending)) &&
             !window.confirm("There are unfinished or unsynced workouts on this device. Discard them and sign out?")) return;
       } catch { /* Browser storage may be disabled. The account session can still be closed. */ }
     }

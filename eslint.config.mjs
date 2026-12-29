@@ -11,10 +11,18 @@ const compat = new FlatCompat({
 
 const eslintConfig = [
   ...compat.extends("next/core-web-vitals", "next/typescript"),
+  { files: ["next.config.js"], rules: {"@typescript-eslint/no-require-imports":"off"} },
   {
     ignores: [
       "node_modules/**",
       ".next/**",
+      ".next-pwa/**",
+      ".next-regression/**",
+      "audit/evidence/**",
+      "ai/starter_package/**",
+      "public/sw.js",
+      "public/workbox-*.js",
+      "public/fallback-*.js",
       "out/**",
       "build/**",
       "next-env.d.ts",
