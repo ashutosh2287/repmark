@@ -52,8 +52,18 @@ def main():
             return digest.hexdigest()
 
         run("initdb", "-D", data, "-U", "repmark_test", "-A", "trust", "--no-locale", "-E", "UTF8", capture=True)
+        # Keep the test server on loopback and avoid the host PostgreSQL
+        # service's Unix socket directory on distribution-packaged builds.
+        with (data / "postgresql.conf").open("a", encoding="utf-8") as config:
+            config.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = ''\n")
+        log = directory / "postgres.log"
         try:
-            run("pg_ctl", "-D", data, "-l", directory / "postgres.log", "-o", f"-h 127.0.0.1 -p {port}", "-w", "start")
+            run("pg_ctl", "-D", data, "-l", log, "-w", "start")
+        except subprocess.CalledProcessError:
+            if log.exists():
+                print(log.read_text(encoding="utf-8", errors="replace"))
+            raise
+        try:
             run("createdb", *conn, "source_fixture")
             run("createdb", *conn, "restore_fixture")
             sql("source_fixture", "-f", FIXTURES / "platform-fixture.sql")
