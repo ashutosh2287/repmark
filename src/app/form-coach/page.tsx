@@ -215,8 +215,19 @@ export default function FormTrainer() {
     return () => clearInterval(timer);
   }, [status]);
 
+  // Snapshot the setup when Start is pressed. Camera, pose model and rep
+  // targets belong to that session and should not restart on other renders.
+  const cameraSetup=useRef<{
+    cameraFacing:typeof cameraFacing; modelQuality:typeof modelQuality;
+    calibrations:typeof calibrations; targetReps:number; targetSets:number;
+    previewArmTracking:boolean; finishSet:()=>void; endSession:()=>void;
+  }>(null);
+
   useEffect(() => {
-    if (!running) return;
+    const element=video.current;
+    const setup=cameraSetup.current;
+    if (!running || !element || !setup) return;
+    const {cameraFacing,modelQuality,calibrations,targetReps,targetSets,previewArmTracking,finishSet,endSession}=setup;
     let disposed = false;
     let stream: MediaStream | undefined;
     let detector: PoseDetector | undefined;
@@ -237,9 +248,9 @@ export default function FormTrainer() {
 
     function draw(pose?: Pose) {
       const ctx = canvas.current?.getContext("2d");
-      if (!ctx || !video.current) return;
-      ctx.canvas.width = video.current.videoWidth;
-      ctx.canvas.height = video.current.videoHeight;
+      if (!ctx) return;
+      ctx.canvas.width = element.videoWidth;
+      ctx.canvas.height = element.videoHeight;
       ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       if (!pose) return;
       ctx.strokeStyle = "#fb923c";
@@ -265,9 +276,9 @@ export default function FormTrainer() {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access requires a supported browser.");
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: cameraFacing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
-        if (disposed || !video.current) { stream.getTracks().forEach(track => track.stop()); return; }
-        video.current.srcObject = stream;
-        await video.current.play();
+        if (disposed) { stream.getTracks().forEach(track => track.stop()); return; }
+        element.srcObject = stream;
+        await element.play();
         const tf = await import("@tensorflow/tfjs");
         const poseDetection = await import("@tensorflow-models/pose-detection");
         if (!await tf.setBackend("webgl").catch(() => false)) await tf.setBackend("cpu");
@@ -292,12 +303,12 @@ export default function FormTrainer() {
         setFeedback(autoPending.current?"Perform one of your learned exercises to identify it.":"Move into the camera frame.");
 
         async function infer(timestamp: number) {
-          if (disposed || !detector || !video.current) return;
-          if (timestamp - lastFrame < 33 || video.current.readyState < 2 || video.current.currentTime === lastVideoTime) { frame = requestAnimationFrame(infer); return; }
+          if (disposed || !detector) return;
+          if (timestamp - lastFrame < 33 || element.readyState < 2 || element.currentTime === lastVideoTime) { frame = requestAnimationFrame(infer); return; }
           lastFrame = timestamp;
-          lastVideoTime = video.current.currentTime;
+          lastVideoTime = element.currentTime;
           try {
-            const poses = await detector.estimatePoses(video.current);
+            const poses = await detector.estimatePoses(element);
             if (disposed) return;
             const pose = poses[0];
             draw(pose);
@@ -450,11 +461,12 @@ export default function FormTrainer() {
       stream?.getTracks().forEach(track => track.stop());
       detector?.dispose();
       if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
-      if (video.current) video.current.srcObject = null;
+      element.srcObject = null;
     };
   }, [running]);
 
   function begin() {
+    cameraSetup.current={cameraFacing,modelQuality,calibrations,targetReps,targetSets,previewArmTracking,finishSet,endSession};
     setCandidateMessage("");
     setReps(0); setSeconds(0); setAngle(null); setBodyAngle(null); setConfidence(null); setError(""); setSaved(false);
     activeExercise.current=exercise;

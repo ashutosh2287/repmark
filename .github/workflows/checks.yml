@@ -36,3 +36,32 @@ jobs:
       - run: npm run test:browser
         env:
           REPMARK_TEST_PRODUCTION: "1"
+
+  supabase-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.34.3
+      - run: npm ci
+      - name: Start disposable Auth, Postgres and Storage
+        shell: bash
+        run: |
+          test_dir="$RUNNER_TEMP/repmark-supabase"
+          mkdir -p "$test_dir"
+          supabase init --workdir "$test_dir"
+          cp -r supabase/migrations "$test_dir/supabase/"
+          supabase start --workdir "$test_dir" -x studio,imgproxy,edge-runtime,logflare,vector,supavisor,realtime,postgres-meta,mailpit > "$test_dir/start.log" 2>&1 || {
+            tail -n 30 "$test_dir/start.log"
+            exit 1
+          }
+          node tests/supabase-integration.mjs "$test_dir"
+      - name: Stop disposable services
+        if: always()
+        run: supabase stop --workdir "$RUNNER_TEMP/repmark-supabase" --no-backup

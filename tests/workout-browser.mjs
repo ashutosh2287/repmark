@@ -301,6 +301,24 @@ try{
     }finally{await offline.close();await c.close();}
   }
 
+  {
+    const {c,a}=await fixture();
+    try{
+      await c.addInitScript(()=>{
+        navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException("Fixture camera permission denied","NotAllowedError"));
+      });
+      await a.goto(base+"/form-coach");
+      await a.keyboard.press("Tab");
+      await a.getByRole("link",{name:"Skip to main content"}).focus();
+      await a.keyboard.press("Enter");
+      assert.equal(await a.evaluate(()=>document.activeElement.id),"workspace-main");
+      await a.getByRole("button",{name:"Start camera",exact:true}).click();
+      await a.getByText("Fixture camera permission denied",{exact:true}).waitFor();
+      await a.getByRole("button",{name:"Start camera",exact:true}).waitFor();
+      console.log("PASS keyboard skip link and camera permission recovery");
+    }finally{await c.close();}
+  }
+
 }finally{
   await browser?.close();server.kill();
 }

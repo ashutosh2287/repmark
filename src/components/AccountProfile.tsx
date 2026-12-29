@@ -44,9 +44,10 @@ export default function AccountProfile({ children }: { children: ReactNode }) {
   },[id]);
 
   useEffect(()=>{
+    const invalidate=()=>{request.current++;};
     void reload();
     window.addEventListener("focus",reload);
-    return ()=>{request.current++;window.removeEventListener("focus",reload);};
+    return ()=>{invalidate();window.removeEventListener("focus",reload);};
   },[reload]);
 
   useEffect(()=>{

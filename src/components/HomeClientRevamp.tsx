@@ -29,7 +29,7 @@ export default function HomeClientRevamp() {
         setShowLogin(false);
         return;
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
     const saved = typeof window !== "undefined" ? localStorage.getItem("aigym_user") : null;
@@ -58,7 +58,7 @@ export default function HomeClientRevamp() {
     try {
       localStorage.removeItem("aigym_user");
       document.cookie = `aigym_user=; path=/; max-age=0`;
-    } catch (e) {}
+    } catch {}
     setShowLogin(true);
   }
 

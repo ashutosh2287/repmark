@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+
+// This test uses only credentials returned by the local CLI for the runner's
+// disposable stack. It never reads application env files or linked projects.
+const workdir=process.argv[2];
+if(!workdir)throw Error("Pass the disposable Supabase working directory.");
+const status=execFileSync("supabase",["status","--workdir",workdir,"--output","env"],{encoding:"utf8",stdio:["ignore","pipe","ignore"]});
+const settings=Object.fromEntries(status.split(/\r?\n/).flatMap(line=>{
+  const match=line.match(/^([A-Z_]+)="([^"]*)"$/);
+  return match?[[match[1],match[2]]]:[];
+}));
+const origin=new URL(settings.API_URL);
+assert.equal(origin.origin,"http://127.0.0.1:54321","The fixture requires the local default Supabase address");
+const anon=settings.ANON_KEY??settings.PUBLISHABLE_KEY;
+const service=settings.SERVICE_ROLE_KEY??settings.SECRET_KEY;
+assert.ok(anon&&service,"Local Supabase CLI keys unavailable");
+const client=(key=anon)=>createClient(origin.origin,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+const admin=client(service);
+const password=randomUUID()+"-Aa1!";
+const replacement=randomUUID()+"-Bb2!";
+function data(result,operation){
+  assert.ok(!result.error,operation+" failed: "+(result.error?.code??result.error?.message??"unknown"));
+  return result.data;
+}
+async function account(){
+  const email="repmark-"+randomUUID()+"@example.com";
+  const {user}=data(await admin.auth.admin.createUser({email,password,email_confirm:true}),"create synthetic account");
+  const sdk=client();
+  data(await sdk.auth.signInWithPassword({email,password}),"sign in");
+  return {sdk,user,email};
+}
+const a=await account(), b=await account();
+const second=client();
+data(await second.auth.signInWithPassword({email:a.email,password}),"sign in from second client");
+const id=randomUUID();
+const payload={id,title:"Synthetic recovery fixture",kind:"session",date:"2026-12-28",minutes:18,exercises:[]};
+data(await a.sdk.from("workout_log").insert({id,payload,kind:"session",workout_date:payload.date}),"save workout");
+assert.deepEqual(data(await second.from("workout_log").select("payload").eq("id",id).single(),"second-client sync").payload,payload);
+assert.deepEqual(data(await b.sdk.from("workout_log").select("id").eq("id",id),"second owner isolation"),[]);
+const bucket="profile-photos";
+const objectPath=a.user.id+"/"+randomUUID()+".jpg";
+// Storage validates the declared MIME type. These deliberately tiny bytes
+// exercise object transport and equality without containing a real image.
+const bytes=new Uint8Array([255,216,255,217]);
+const photos=a.sdk.storage.from(bucket);
+data(await photos.upload(objectPath,bytes,{contentType:"image/jpeg"}),"upload synthetic photo");
+assert.ok((await b.sdk.storage.from(bucket).download(objectPath)).error,"Other owner must not download a private photo");
+const backup=await data(await photos.download(objectPath),"read private photo backup").arrayBuffer();
+data(await photos.remove([objectPath]),"remove synthetic photo");
+data(await photos.upload(objectPath,backup,{contentType:"image/jpeg"}),"restore private photo bytes");
+const restored=await data(await second.storage.from(bucket).download(objectPath),"read restored private photo").arrayBuffer();
+assert.deepEqual(new Uint8Array(restored),bytes);
+const recovery=client();
+const {properties}=data(await admin.auth.admin.generateLink({type:"recovery",email:a.email}),"make recovery token");
+data(await recovery.auth.verifyOtp({type:"recovery",token_hash:properties.hashed_token}),"verify recovery token");
+data(await recovery.auth.updateUser({password:replacement}),"reset password");
+data(await client().auth.signInWithPassword({email:a.email,password:replacement}),"sign in after password reset");
+data(await photos.remove([objectPath]),"remove synthetic photo before account deletion");
+data(await admin.auth.admin.deleteUser(a.user.id),"delete synthetic account");
+assert.deepEqual(data(await admin.from("workout_log").select("id").eq("user_id",a.user.id),"verify workout cascade"),[]);
+data(await admin.auth.admin.deleteUser(b.user.id),"delete second synthetic account");
+console.log("PASS disposable Supabase Auth recovery, two-client sync, owner isolation, private photo restore and account cascade");
