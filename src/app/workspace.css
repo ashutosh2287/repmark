@@ -158,6 +158,7 @@
   .gym-table-compact { display: block; margin-top: 4px; font-size: 12px; opacity: .78; }
   .gym-set-label { flex-basis: 100%; padding: 2px 0; }
   .gym-workout-set .gym-field { min-width: min(40%, 85px); }
+  .gym-workout-set button { min-height: 44px; min-width: 44px; }
   .gym-coach-shell { min-height: 0; }
   .gym-coach-scroll { min-height: 14rem; max-height: min(56dvh, 36rem); }
   .gym-coach-markdown th,.gym-coach-markdown td { padding: 8px; }

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:50998
@@ -29,6 +29,8 @@ jobs:
       - run: npm run lint
       - run: npm run test:workout
       - run: python -B -m unittest discover -s ai -p "test_*.py"
+      - name: Verify SQL policies and restore in a disposable database
+        run: python -B tests/database-recovery.py --pg-bin /usr/lib/postgresql/16/bin
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser

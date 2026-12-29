@@ -15,45 +15,61 @@ export type WorkoutLogState = {
 };
 export const emptyLog: WorkoutLogState = {draft:null, entries:[]};
 
-export function workoutStorage<T>(userId: string, operation: "get" | "delete") {
-  return new Promise<T>((resolve,reject) => {
-    const open = indexedDB.open("ai-gym-workout-log",1);
-    open.onupgradeneeded = () => open.result.createObjectStore("accounts");
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const tx = db.transaction("accounts", operation === "get" ? "readonly" : "readwrite");
-      const store = tx.objectStore("accounts");
-      const request = operation === "get" ? store.get(userId) : store.delete(userId);
-      tx.oncomplete = () => {db.close(); resolve(request.result as T);};
-      tx.onabort = () => {db.close(); reject(tx.error ?? request.error);};
+// Version 1 clients opened this database with an explicit version and could
+// replace whole-account snapshots. Upgrading preserves the object store while
+// preventing those old clients from reopening it after rollout.
+const workoutDatabaseVersion=2;
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open("ai-gym-workout-log",workoutDatabaseVersion);
+    let blocked=false;
+    request.onupgradeneeded=()=>{
+      if(!request.result.objectStoreNames.contains("accounts"))request.result.createObjectStore("accounts");
     };
+    request.onblocked=()=>{
+      blocked=true;
+      reject(new Error("Close other Repmark tabs and reload to update workout storage."));
+    };
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result;
+      db.onversionchange=()=>db.close();
+      if(blocked)db.close();
+      else resolve(db);
+    };
+  });
+}
+
+export async function workoutStorage<T>(userId: string, operation: "get" | "delete") {
+  const db=await openDatabase();
+  return new Promise<T>((resolve,reject)=>{
+    const tx = db.transaction("accounts", operation === "get" ? "readonly" : "readwrite");
+    const store = tx.objectStore("accounts");
+    const request = operation === "get" ? store.get(userId) : store.delete(userId);
+    tx.oncomplete = () => {db.close(); resolve(request.result as T);};
+    tx.onabort = () => {db.close(); reject(tx.error ?? request.error);};
   });
 }
 
 // Read and mutate within the same read/write transaction. IndexedDB serializes
 // these transactions across tabs, including when the browser is offline.
-export function updateWorkoutStorage(userId:string, update:(latest:WorkoutLogState)=>WorkoutLogState):Promise<WorkoutLogState> {
+export async function updateWorkoutStorage(userId:string, update:(latest:WorkoutLogState)=>WorkoutLogState):Promise<WorkoutLogState> {
+  const db=await openDatabase();
   return new Promise((resolve,reject)=>{
-    const open=indexedDB.open("ai-gym-workout-log",1);
-    open.onupgradeneeded=()=>open.result.createObjectStore("accounts");
-    open.onerror=()=>reject(open.error);
-    open.onsuccess=()=>{
-      const db=open.result;
-      const tx=db.transaction("accounts","readwrite");
-      const store=tx.objectStore("accounts");
-      const request=store.get(userId);
-      let next:WorkoutLogState;
-      let failure:unknown;
-      request.onsuccess=()=>{
-        try {
-          next=update(request.result??emptyLog);
-          store.put(next,userId);
-        } catch(error) {failure=error;tx.abort();}
-      };
-      tx.oncomplete=()=>{db.close();resolve(next);};
-      tx.onabort=()=>{db.close();reject(failure??tx.error??request.error);};
+    const tx=db.transaction("accounts","readwrite");
+    const store=tx.objectStore("accounts");
+    const request=store.get(userId);
+    let next:WorkoutLogState;
+    let failure:unknown;
+    request.onsuccess=()=>{
+      try {
+        next=update(request.result??emptyLog);
+        store.put(next,userId);
+      } catch(error) {failure=error;tx.abort();}
     };
+    tx.oncomplete=()=>{db.close();resolve(next);};
+    tx.onabort=()=>{db.close();reject(failure??tx.error??request.error);};
   });
 }
 

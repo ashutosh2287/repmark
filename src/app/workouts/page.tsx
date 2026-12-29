@@ -5,7 +5,7 @@ import AnimatedSelect from "@/components/AnimatedSelect";
 import TrainingSheet from "@/components/TrainingSheet";
 import FavoriteButton from "@/components/FavoriteButton";
 import GymAttendance from "@/components/GymAttendance";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
 import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
@@ -14,7 +14,7 @@ import { exerciseBodyPart, groupWorkoutHistory, movementKey, previousExerciseSes
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import { makeWorkoutExport, downloadWorkoutExport } from "@/lib/workout-export";
 import { sameValue } from "@/lib/workout-merge";
-import { fetchWorkoutHistory, emptyLog, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type DraftRecovery } from "@/lib/workout-storage";
+import { fetchWorkoutHistory, emptyLog, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type Timer, type DraftRecovery } from "@/lib/workout-storage";
 
 const blankSet = (side?: WorkoutSet["side"], warmup?: true): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {}),...(warmup ? {warmup} : {})});
 const formatDate = (date: string) => new Date(date+"T12:00:00").toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
@@ -44,6 +44,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const unsaved=useRef<WorkoutLogState|null>(null);
   const [exporting,setExporting]=useState(false);
   const [ready,setReady] = useState(false);
+  const [storageOpenError,setStorageOpenError]=useState("");
   const [busy,setBusy] = useState(false);
   const [storageError,setStorageError] = useState("");
   const [message,setMessage] = useState("");
@@ -64,7 +65,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [favoriteExercises,setFavoriteExercises] = useState(false);
   const [perSide,setPerSide] = useState(false);
   const [unit,setUnit] = useState<"kg"|"lb">("kg");
-  const [clock,setClock] = useState(Date.now);
   const [exitOpen,setExitOpen] = useState(false);
   const reducedMotion = useReducedMotion();
   const attendance = useAttendance();
@@ -207,7 +207,10 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       if (cancelled) return;
       if(state) {current.current=state;setLog(state);}
       setReady(true);
-    }).catch(()=>{if(!cancelled){setStorageError("Browser storage is unavailable.");setReady(true);}});
+    }).catch(error=>{
+      if(!cancelled)setStorageOpenError(error instanceof Error && error.message.startsWith("Close other Repmark tabs")
+        ? error.message : "Workout storage is unavailable. Reload to try again.");
+    });
     return ()=>{cancelled=true;};
   },[user]);
   useEffect(()=>{
@@ -233,15 +236,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     window.addEventListener("online",online);
     return ()=>window.removeEventListener("online",online);
   },[ready,sync]);
-  useEffect(()=>{
-    if (log.draft?.timer?.runningSince == null && log.stopwatch?.timer.runningSince == null) return;
-    setClock(Date.now());
-    const id=window.setInterval(()=>setClock(Date.now()),250);
-    return ()=>window.clearInterval(id);
-  },[log.draft?.timer?.runningSince,log.stopwatch?.timer.runningSince]);
-
   const draft = log.draft;
-  const measured = draft?.timer ? elapsed(draft.timer,clock) : 0;
   const paused = draft?.timer?.runningSince === null;
   const allSets = draft?.workout.exercises.flatMap(ex=>ex.sets) ?? [];
   const activeSet = allSets.find(set=>!set.done && set.startMs !== undefined);
@@ -253,7 +248,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   }
   function changeClock(action:"pause"|"resume"|"shelve") {
     const now=Date.now();
-    setClock(now);
     setExitOpen(false);
     void commit(state=>{
       const d=state.draft;
@@ -264,7 +258,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   }
   function stopwatch(action:"toggle"|"lap"|"reset") {
     const now=Date.now();
-    setClock(now);
     void commit(state=>{
       const previous=state.stopwatch ?? {timer:{accumulated:0,runningSince:null},laps:[]};
       const {timer,laps}=previous;
@@ -301,7 +294,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         sets:ex.sets.map(repeatSet)})) ?? [],
     };
     const now=Date.now();
-    setClock(now);
     setExitOpen(false);
     const timer=kind==="session" && !update && pickedDate===localDate() ? {accumulated:0,runningSince:now} : undefined;
     void commit(state=>({...state,draft:{workout,timer,version:update ? source?.version ?? 0 : 0,restUntil:0}}));
@@ -324,7 +316,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   function startSet(ex:WorkoutExercise,set:WorkoutSet) {
     if (!draft?.timer || paused || activeSet || set.done) return;
     const now=Date.now();
-    setClock(now);
     const startMs=elapsed(draft.timer,now);
     setMessage("");
     changeSet(ex.id,set.id,{startMs,previousSet:lastSet?.id});
@@ -336,7 +327,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     }
     setMessage("");
     const now=Date.now();
-    setClock(now);
     if (paused || (activeSet && activeSet.id!==set.id)) return;
     const endMs=draft?.timer ? elapsed(draft.timer,now) : undefined;
     void commit(state=>{
@@ -413,7 +403,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     } catch {setMessage("Could not download the workout export. Try again.");}
     finally{setExporting(false);}
   }
-  const resting = !activeSet && lastSet?.endMs !== undefined ? Math.max(0,measured-lastSet.endMs) : null;
   const options = new Map(sessions.flatMap(row=>row.workout.exercises.flatMap(ex=>{
     const key=exerciseKey(ex);
     const workSets=ex.sets.filter(set=>!set.warmup);
@@ -505,7 +494,9 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
 
   return <div className="space-y-5">
     <header><h1 className="gym-title">Workout Log</h1><p className="gym-subtitle">Log your training and track progress over time.</p></header>
-    {!ready ? <p role="status">Loading your workouts…</p> : <>
+    {storageOpenError ? <div className="gym-card space-y-3" role="alert">
+      <p>{storageOpenError}</p><button type="button" className="gym-secondary" onClick={()=>window.location.reload()}>Reload Workout Log</button>
+    </div> : !ready ? <p role="status">Loading your workouts…</p> : <>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span role="status">{busy ? "Syncing…" : [syncMessage,pending ? `${pending} pending on this device` : ""].filter(Boolean).join(" · ")}</span>
         <button type="button" className="gym-secondary" disabled={busy} onClick={()=>void sync()}>Sync now</button>
@@ -527,7 +518,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       </section>)}
       {(tab==="Today" || tab==="History") && <AttendanceSyncStatus/>}
       {message && <p role="status" className="gym-card text-sm">{message}</p>}
-      <details className="gym-disclosure"><summary>Stopwatch · {formatTime(elapsed(watch.timer,clock))}</summary>
+      <details className="gym-disclosure"><summary>Stopwatch · <WorkoutClock timer={watch.timer}>{formatTime}</WorkoutClock></summary>
         <div className="flex flex-wrap gap-2 py-2">
           <button className="gym-secondary" onClick={()=>stopwatch("toggle")}>{watch.timer.runningSince===null?"Start stopwatch":"Pause stopwatch"}</button>
           <button className="gym-secondary" disabled={watch.timer.runningSince===null} onClick={()=>stopwatch("lap")}>Lap</button>
@@ -549,21 +540,27 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           <button className="gym-secondary" onClick={()=>changeClock("shelve")}>Save for later</button>
           <button className="gym-secondary" onClick={discard}>Discard {draft.workout.kind==="routine"?"draft":"workout"}</button>
           <button className="gym-secondary" onClick={()=>setExitOpen(false)}>Keep training</button></div>}
-        {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong className="text-xl tabular-nums">Workout · {formatTime(measured)}</strong>
+        {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong className="text-xl tabular-nums">Workout · <WorkoutClock timer={draft.timer}>{formatTime}</WorkoutClock></strong>
           <button className="gym-secondary" onClick={()=>changeClock(paused?"resume":"pause")}>{paused?"Resume workout":"Pause workout"}</button></div>}
         <details className="gym-workout-settings gym-disclosure"><summary>Workout details</summary><div className="space-y-4 pt-2">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="gym-field">Title<input maxLength={100} value={draft.workout.title} onChange={e=>edit(w=>({...w,title:e.target.value}))}/></label>
           {draft.workout.kind==="session" && <>
             <label className="gym-field">Workout date<input type="date" value={draft.workout.date} onChange={e=>edit(w=>({...w,date:e.target.value}))}/></label>
-            <label className="gym-field">Workout duration (minutes)<input type="number" min="0" max="1440" readOnly={!!draft.timer} value={draft.timer?Math.round(measured/60000):draft.workout.minutes} onChange={e=>edit(w=>({...w,minutes:Number(e.target.value),durationMs:undefined}))}/></label>
+            <label className="gym-field">Workout duration (minutes){draft.timer
+              ? <WorkoutClock timer={draft.timer}>{ms=><input type="number" min="0" max="1440" readOnly value={Math.round(ms/60000)}/>}</WorkoutClock>
+              : <input type="number" min="0" max="1440" value={draft.workout.minutes} onChange={e=>edit(w=>({...w,minutes:Number(e.target.value),durationMs:undefined}))}/>}</label>
             <label className="gym-field">Rest after a set (seconds)<input type="number" min="0" max="600" value={draft.restTarget??90} onChange={e=>{const restTarget=Math.max(0,Math.min(600,Number(e.target.value)));void commit(s=>s.draft?{...s,draft:{...s.draft,restTarget}}:s);}}/></label>
           </>}
           <label className="gym-field">Weight unit<AnimatedSelect label="Weight unit" value={unit} onValueChange={selectedValue =>setUnit(selectedValue as typeof unit)}><option value="kg">kg</option><option value="lb">lb</option></AnimatedSelect></label>
         </div>
         <label className="gym-field">Notes<textarea maxLength={2000} value={draft.workout.notes} onChange={e=>edit(w=>({...w,notes:e.target.value}))}/></label>
         </div></details>
-        {resting!==null && <p className="font-semibold tabular-nums">Rest · {formatTime(resting)}{(draft.restTarget??90)>0 && (resting>=(draft.restTarget??90)*1000 ? " · Target reached" : " / "+formatTime((draft.restTarget??90)*1000))}{paused && " · Paused"}</p>}
+        {draft.timer && !activeSet && lastSet?.endMs!==undefined && <WorkoutClock timer={draft.timer}>{ms=>{
+          const rest=Math.max(0,ms-lastSet.endMs);
+          const target=(draft.restTarget??90)*1000;
+          return <p className="font-semibold tabular-nums">Rest · {formatTime(rest)}{target>0 && (rest>=target?" · Target reached":" / "+formatTime(target))}{paused && " · Paused"}</p>;
+        }}</WorkoutClock>}
         <AnimatePresence initial={false}>
           {draft.workout.exercises.map(ex=> <motion.div id={"exercise-"+ex.id} tabIndex={-1} key={ex.id} className="scroll-mt-20 rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
             <div className="flex flex-wrap gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
@@ -582,7 +579,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
                 : <label className="gym-field flex-1 min-w-16">Reps<input type="number" min="1" step="1" value={set.reps??""} onChange={e=>changeSet(ex.id,set.id,{reps:numeric(e.target.value)})}/></label>}
               {tracksWeight(ex.mode) && <label className="gym-field flex-1 min-w-20">{ex.name.toLowerCase().startsWith("weighted ")?"Added weight":"Weight"} ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
               {draft.timer && !set.done && !activeSet && <button className="gym-primary" disabled={paused} onClick={()=>startSet(ex,set)}>Start {set.warmup?"warm-up":"set"}</button>}
-              {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?"Done · "+formatTime(measured-set.startMs):"Mark done"}</button>}
+              {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?<WorkoutClock timer={draft.timer}>{ms=>"Done · "+formatTime(ms-set.startMs)}</WorkoutClock>:"Mark done"}</button>}
               <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id)}))}>×</button>
             </div>)}
             <div className="flex flex-wrap gap-2">
@@ -688,6 +685,19 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       </>}
     </>}
   </div>;
+}
+
+// Clock ticks rerender the displayed value without traversing workout history.
+function WorkoutClock({timer,children}:{timer?:Timer;children:(ms:number)=>ReactNode}) {
+  const [now,setNow]=useState(Date.now);
+  const runningSince=timer?.runningSince;
+  useEffect(()=>{
+    if(runningSince==null)return;
+    setNow(Date.now());
+    const id=window.setInterval(()=>setNow(Date.now()),250);
+    return ()=>window.clearInterval(id);
+  },[runningSince]);
+  return children(timer?elapsed(timer,now):0);
 }
 
 function PreviousTable({history,unit}:{history:PreviousExerciseSession;unit:"kg"|"lb"}) {

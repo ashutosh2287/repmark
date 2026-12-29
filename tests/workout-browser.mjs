@@ -67,7 +67,7 @@ async function fixture(){
   const reps=p=>p.getByLabel("Reps",{exact:true});
   const weight=p=>p.getByLabel("Weight (kg)",{exact:true});
   const read=p=>p.evaluate(async userId=>new Promise((resolve,reject)=>{
-    const open=indexedDB.open("ai-gym-workout-log",1);
+    const open=indexedDB.open("ai-gym-workout-log");
     open.onsuccess=()=>{const db=open.result,tx=db.transaction("accounts","readonly"),req=tx.objectStore("accounts").get(userId);tx.oncomplete=()=>{db.close();resolve(req.result)};tx.onabort=()=>reject(tx.error);};
     open.onerror=()=>reject(open.error);
   }),user.id);
@@ -75,13 +75,28 @@ async function fixture(){
     for(let i=0;i<100;i++){const state=await read(p);if(predicate(state))return state;await new Promise(resolve=>setTimeout(resolve,50));}
     throw Error("Expected durable state was not reached.");
   };
+  await a.goto(base+"/signin");
+  await a.evaluate(async userId=>new Promise((resolve,reject)=>{
+    const open=indexedDB.open("ai-gym-workout-log",1);
+    open.onupgradeneeded=()=>open.result.createObjectStore("accounts");
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction("accounts","readwrite");
+      tx.objectStore("accounts").put({draft:{
+        version:0,restUntil:0,timer:{accumulated:0,runningSince:Date.now()},
+        workout:{id:crypto.randomUUID(),kind:"session",title:"Workout",notes:"Legacy fixture",startedAt:new Date(Date.now()-60000).toISOString(),
+          date:new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),
+          timeZone:"UTC",minutes:0,exercises:[{id:crypto.randomUUID(),name:"Bench press",mode:"weighted",
+            sets:[{id:crypto.randomUUID(),reps:8,seconds:null,loadKg:null,done:false}]}]}
+      },entries:[]},userId);
+      tx.oncomplete=()=>{db.close();resolve();};
+      tx.onabort=()=>{db.close();reject(tx.error);};
+    };
+  }),user.id);
   await a.goto(base+"/workouts");
-  await button(a,"Start workout").click();
-  await a.getByRole("combobox",{name:"Exercise name",exact:true}).fill("Bench press");
-  await a.getByRole("option",{name:"Bench press",exact:true}).click();
-  await button(a,"Add exercise").click();
-  await reps(a).fill("8");
-  await until(a,s=>s?.draft?.workout.exercises[0]?.sets[0].reps===8);
+  await reps(a).waitFor();
+  assert.equal(await reps(a).inputValue(),"8");
+  assert.equal((await read(a)).draft.workout.notes,"Legacy fixture");
   await b.goto(base+"/workouts");await reps(b).waitFor();
   await a.getByText("Synced",{exact:true}).waitFor();
   await b.getByText("Synced",{exact:true}).waitFor();
@@ -108,6 +123,33 @@ try{
       await until(a,s=>{const set=s?.draft?.workout.exercises[0].sets[0];return set?.reps===11&&set.loadKg===30;});
       await a.reload();await reps(a).waitFor();assert.equal(await reps(a).inputValue(),"11");assert.equal(await weight(a).inputValue(),"30");
       console.log("PASS concurrent independent edits",reverse?"weight first":"reps first");
+      if(!reverse){
+        const blocked=await b.evaluate(()=>new Promise(resolve=>{
+          // Exact database-open call in the pre-fix client, including version.
+          const old=indexedDB.open("ai-gym-workout-log",1);
+          old.onerror=()=>resolve(old.error?.name);
+          old.onsuccess=()=>{old.result.close();resolve("opened");};
+        }));
+        assert.equal(blocked,"VersionError");
+        console.log("PASS version-1 draft migrated and an older tab cannot write a stale snapshot");
+        await a.setViewportSize({width:1440,height:900});
+        await a.locator(".gym-main").evaluate(async main=>{
+          await Promise.allSettled(main.getAnimations().map(animation=>animation.finished));
+        });
+        await a.setViewportSize({width:320,height:568});
+        const dimensions=await a.evaluate(()=>({
+          width:document.documentElement.scrollWidth,
+          viewport:innerWidth,
+          topbar:document.querySelector(".gym-avatar-button").getBoundingClientRect().right,
+          minSetButton:Math.min(...Array.from(document.querySelectorAll(".gym-workout-set button"),el=>el.getBoundingClientRect().height)),
+        }));
+        assert.ok(dimensions.width<=dimensions.viewport,"Workout Log must fit immediately after resizing");
+        assert.ok(dimensions.topbar<=dimensions.viewport,"Profile control must stay on screen");
+        assert.ok(dimensions.minSetButton>=44,"Set controls must have a 44 px touch target");
+        console.log("PASS 320 px reflow and 44 px set controls");
+
+      }
+
     }finally{await c.close();}
   }
   {
