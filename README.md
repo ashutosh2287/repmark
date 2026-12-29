@@ -2,19 +2,34 @@
 
 Repmark is a fitness website for logging workouts, tracking exercise progress, planning meals, and getting training guidance. You can log an entire workout manually. The camera is optional for Form Trainer sessions.
 
+[Open Repmark](https://repmark-eight.vercel.app) · [Workout Log](https://repmark-eight.vercel.app/workouts) · [Dashboard](https://repmark-eight.vercel.app/dashboard)
+
 ## Current status
 
 | Area | What works today | Status |
 | --- | --- | --- |
-| **Workout Log** · `/workouts` | Log weighted, bodyweight, and timed exercises. Mark sets complete, use a rest timer, repeat or edit sessions, save routines, and filter history and progress by exercise and date. | Drafts and workouts save in browser storage per account. Cloud sync is configured and the workout migration has been applied. Database ownership policies are verified. Signed-in save and cross-device sync testing are pending. |
-| **Dashboard** · `/dashboard` | Open or resume the Workout Log, see today's on-device logging summary, and review saved Form Trainer rep totals and recent sessions. | Manual workouts and Form Trainer sessions are displayed separately. |
+| **Workout Log** · `/workouts` | Log warm-ups and working sets, track each side independently, preview and reuse previous sets, edit saved workouts, and save routines. | Drafts persist on the device per account. Finished workouts queue for Supabase sync. |
+| **Dashboard** · `/dashboard` | Explore workout time, working sets, reps, and sessions by period. View body-part and exercise breakdowns and mark today's gym visit. | Training totals use completed manual logs. The final **Recorded sessions** card shows Form Trainer activity. |
 | **Nutrition** · `/nutrition` | Choose multiple goals, estimate energy and macro targets, build a meal plan, and save or export it. | Targets use the built-in calculator. Meal planning runs in the app. Saved meal plans use Supabase, and meal check-offs stay on the device. |
 | **Coach** · `/coach` | Chat about training, view workout plans, save answers on the device, and download a PDF. | The standard Coach uses Groq. The development build also offers a local Ollama chat preview using Qwen2.5:3B and a trained passage selector. |
 | **Form Trainer** · `/form-coach` | Track reps, sets, and joint angles with MoveNet, calibrate movement, use voice cues, and review session ratings. | Rating history and personal recognition examples stay in the browser. Session totals can be saved to Supabase. On-camera candidate analysis and stable-arm tracking are development previews. |
-| **Account** · `/signin`, `/register` | Sign up, sign in, request a password reset, and edit the display name from the profile menu. | Uses Supabase Auth and its email settings. |
-| **Phone installation** | The website has a responsive layout, a Repmark app icon and manifest, and production service-worker configuration. | HTTPS deployment and installation checks on Android and iPhone are pending. |
+| **Account** · `/signin`, `/register` | Sign up, sign in, request a password reset, and manage your photo, training profile, gym attendance, and sign-out from the profile menu. | Uses Supabase Auth and its email settings. |
+| **Phone installation** | The website has a responsive layout, a Repmark app icon and manifest, and production service-worker configuration. | Live on Vercel over HTTPS. Physical-device installation checks on Android and iPhone are pending. |
 
 **Protect on-device workouts.** Before clearing browser data, verify that pending entries have synced to your account. Browser data clearing can remove local workouts. Explicit sign-out prompts before discarding pending workouts or drafts.
+
+## Logging a workout
+
+1. Open **Workout Log → Today → Start workout**. Search for an exercise and select **Add exercise** to log it manually.
+2. To reuse the most recent earlier session for that movement, select **Show previous sets**. Review the table, then choose **Copy these sets**. The copied reps, weights, sides, and warm-up labels are ready to use. Mark each set done as you complete it. If today's exercise already has entries, **Append previous sets** preserves them.
+3. For timing, tap **Start set** (or **Start warm-up**) and then **Done**. Rest timing starts after completion. History counts a gap as regular-set rest when both sets are regular sets of the same exercise. The whole-workout timer includes setup and transitions. **Pause workout** or **Save for later** pauses it. The standalone stopwatch has its own laps and controls.
+4. Choose **Finish workout** to save. To correct a previous entry, open **History → workout → Edit → Change exercise**, choose the replacement, then **Apply change → Save changes**. The correction keeps the logged sets and timing. For an accidental start, choose **Exit workout → Discard workout**.
+
+## Reading your training history
+
+- **Workout time** opens on your lifetime total. Tap a Dashboard card to filter by today, yesterday, this month, last month, this year, or a particular month or year. Older manual entries use their saved duration in minutes.
+- **Working sets and reps** exclude warm-ups. Timed working sets contribute sets and duration. A chest-and-back workout counts as one logged workout and one session under each trained body part. Repeating the same exercise within that workout adds its sets and reps while counting one exercise session.
+- **History** can show the last 5, last 10, or all matching workout dates for a body part. **Gym attendance** is a manual check-in. Mark a visit on the Dashboard or mark a past date in History or **Profile → Account**. Orange squares mean a visit was recorded. Unmarked dates stay blank.
 
 ## Local setup
 
@@ -43,7 +58,7 @@ Start the dev server with `npm run dev`, then open [http://localhost:3000](http:
 
 ### Database setup
 
-Use the Supabase project referenced in `.env.local`. For a fresh project, apply the [repository migrations](supabase/migrations) in order. For an existing project, check its applied migration history before pushing. The first migration creates `profiles`, `exercise_progress`, and `meal_plans`. The [workout migration](supabase/migrations/20261227081106_workout_log.sql) adds `workout_log` with per-user row-level access. After applying it, test sign-in, workout saving, and history from two devices before relying on cloud sync.
+Use the Supabase project referenced in `.env.local`. For a fresh project, apply the [repository migrations](supabase/migrations) in order. For an existing project, check its applied migration history before pushing. The first migration creates `profiles`, `exercise_progress`, and `meal_plans`. The [workout migration](supabase/migrations/20261227081106_workout_log.sql) adds `workout_log` with per-user row-level access. The [attendance migration](supabase/migrations/20261228115249_gym_attendance.sql) stores gym check-ins by user and visit date. After applying the migrations, test sign-in, workout saving, and history from two devices before relying on cloud sync.
 
 ## Development previews
 
@@ -73,9 +88,9 @@ Use the Supabase project referenced in `.env.local`. For a fresh project, apply 
 
 ## Install Repmark on a phone
 
-Run `npm run build` and `npm run start` for a production preview. The development server leaves the service worker disabled. For phone testing, deploy the Next.js app to an HTTPS host with the same server environment settings and add the hosted sign-in URL to the Supabase Auth redirect list.
+Run `npm run build` and `npm run start` for a production preview. The development server leaves the service worker disabled. To install the hosted app, open [Repmark](https://repmark-eight.vercel.app) on your phone.
 
 - **Android** · Open the hosted site in Chrome and choose **Install Repmark** when the site offers it, or use the browser's install menu.
 - **iPhone** · Open the hosted site in Safari, use **Share → Add to Home Screen**, then enable **Open as Web App** if shown.
 
-The production app provides an offline page when a new screen cannot load. While the Workout Log is open, local storage holds drafts and queues saves for reconnection. The Repmark workout migration has been applied. Cloud history and cross-device syncing require a signed-in account and a network connection. Test sign-in, installation, draft recovery, and a save from a phone before sharing the pilot URL.
+The production app provides an offline page when a new screen cannot load. While the Workout Log is open, local storage holds drafts and queues saves for reconnection. Cloud history and cross-device syncing require a signed-in account and a network connection. The workout copy flow and Dashboard filters have been tested in a phone-sized browser. End-to-end workout sync between two physical devices still needs verification.
