@@ -129,3 +129,6 @@ test("device cleanup recognizes only this account's workout and preference keys"
   for(const key of ["repmark-attendance:user-b","ai-gym:nutrition:user-aa:2026-12-28:[]","repmark-theme","sb-127-auth-token"])
     assert.equal(isAccountStorageKey(key,owner),false);
 });
+
+
+test('intentional CI gate drill',()=>assert.fail('Expected failure for branch protection verification'));
