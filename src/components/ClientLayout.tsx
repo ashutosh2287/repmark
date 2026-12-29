@@ -70,6 +70,18 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     window.location.replace("/signin");
   }
 
+  async function finishAccountDeletion() {
+    if (!user) return;
+    clearingDevice.current=true;
+    try { await clearAccountDeviceData(user.id); }
+    catch { window.alert("Account deleted. Clear Repmark site data in your browser to remove any remaining device records."); }
+    try { await supabase.auth.signOut({scope:"local"}); }
+    finally {
+      setNavigationHint(false);
+      window.location.replace("/signin");
+    }
+  }
+
   if (isPublic) return <main key={pathname} className="gym-app min-h-screen gym-page-enter">{children}</main>;
 
   return <AttendanceProvider key={user?.id ?? "signed-out"} userId={user?.id}>
@@ -90,7 +102,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
         <main id="workspace-main" tabIndex={-1} className="gym-content"><div key={pathname} className="gym-page-enter">{isLoading ? <div className="gym-card text-zinc-400 flex items-center gap-3"><LoadingDots/>Loading your workspace…</div> : session ? children : connectionError ? <div className="gym-card space-y-3" role="alert"><h2>Connection interrupted</h2><p className="text-zinc-400">Your session could not be refreshed. Check your internet connection and retry.</p><button className="gym-primary" onClick={()=>window.location.reload()}>Retry connection</button><Link href="/signin" className="gym-secondary inline-block">Sign in again</Link></div> : <div className="gym-card">Please sign in to continue.</div>}</div></main>
       </div>
       <nav className="gym-mobile-nav" aria-label="Mobile navigation">{navigation.map(item => <Link key={item.href} href={item.href} aria-label={item.label} aria-current={pathname===item.href ? "page" : undefined} className={pathname === item.href ? "active" : ""}><span aria-hidden="true">{item.symbol}</span><span>{item.href==="/workouts" ? "Workouts" : item.href==="/form-coach" ? "Form" : item.href==="/coach" ? "Coach" : item.label}</span></Link>)}</nav>
-      <AnimatePresence>{profileOpen && session && <ProfileCard key={session.user.id} onClose={() => setProfileOpen(false)} onSignOut={logout} onClearDevice={clearDevice}/>}</AnimatePresence>
+      <AnimatePresence>{profileOpen && session && <ProfileCard key={session.user.id} onClose={() => setProfileOpen(false)} onSignOut={logout} onClearDevice={clearDevice} onDeleted={finishAccountDeletion}/>}</AnimatePresence>
     </div>
   </AttendanceProvider>;
 }

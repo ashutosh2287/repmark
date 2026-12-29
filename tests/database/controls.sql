@@ -41,6 +41,9 @@ begin
   delete from storage.objects;
   get diagnostics n=row_count;
   if n<>1 then raise exception 'Own detached photo cannot be removed'; end if;
+  insert into storage.objects(bucket_id,name) values (
+    'profile-photos','00000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000003.jpg');
+  delete from storage.objects;
 end $$;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
 do $$
@@ -65,5 +68,15 @@ begin
      (select count(*) from public.meal_plans)<>1 or
      (select count(*) from public.exercise_progress)<>1 then raise exception 'Account cascade failed'; end if;
 end $$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$ begin
+  begin
+    insert into storage.objects(bucket_id,name) values (
+      'profile-photos','00000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000004.jpg');
+    raise exception 'Deleted owner can still add a photo';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
 rollback;
 select 'PASS owner isolation, revision guard, unique key, photo policies and relational cascade';

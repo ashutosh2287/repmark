@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
+import { GET as deletionStatus, POST as deleteAccount } from "../src/app/api/account/delete/route.ts";
 
 // This test uses only credentials returned by the local CLI for the runner's
 // disposable stack. It never reads application env files or linked projects.
@@ -67,10 +68,39 @@ const recovery=client();
 const {properties}=data(await admin.auth.admin.generateLink({type:"recovery",email:a.email}),"make recovery token");
 data(await recovery.auth.verifyOtp({type:"recovery",token_hash:properties.hashed_token}),"verify recovery token");
 data(await recovery.auth.updateUser({password:replacement}),"reset password");
-data(await client().auth.signInWithPassword({email:a.email,password:replacement}),"sign in after password reset");
-data(await admin.storage.from(bucket).remove([objectPath]),"remove active synthetic photo before account deletion");
+const {session}=data(await client().auth.signInWithPassword({email:a.email,password:replacement}),"sign in after password reset");
+process.env.NEXT_PUBLIC_SUPABASE_URL=origin.origin;
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY=anon;
+process.env.SUPABASE_SERVICE_ROLE_KEY=service;
+process.env.REPMARK_ACCOUNT_DELETION_ENABLED="0";
+assert.deepEqual(await deletionStatus().json(),{enabled:false});
+process.env.REPMARK_ACCOUNT_DELETION_ENABLED="1";
+assert.deepEqual(await deletionStatus().json(),{enabled:true});
+const deletionRequest=(password,confirmation="DELETE",token=session.access_token)=>deleteAccount(new Request("http://localhost/api/account/delete",{
+  method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+  body:JSON.stringify({password,confirmation}),
+}));
+assert.equal((await deletionRequest(replacement,"WRONG")).status,400);
+assert.equal((await deletionRequest(replacement,"DELETE","invalid")).status,401);
+assert.equal((await deletionRequest("wrong-password")).status,403);
+assert.deepEqual(new Uint8Array(await data(await second.storage.from(bucket).download(objectPath),"photo retained after denied deletion").arrayBuffer()),bytes);
+// Interrupt just before account removal, after photos have already been removed.
+const originalFetch=globalThis.fetch;
+try {
+  globalThis.fetch=async(input,init)=>{
+    const request=new Request(input,init);
+    if(request.method==="DELETE" && new URL(request.url).pathname===`/auth/v1/admin/users/${a.user.id}`){
+      return Response.json({message:"Synthetic interruption"},{status:400});
+    }
+    return originalFetch(request);
+  };
+  assert.equal((await deletionRequest(replacement)).status,503);
+} finally {globalThis.fetch=originalFetch;}
 assert.deepEqual(data(await admin.storage.from(bucket).list(a.user.id),"verify photo removal"),[]);
-data(await admin.auth.admin.deleteUser(a.user.id),"delete synthetic account");
+assert.equal((await deletionRequest(replacement)).status,200);
+assert.ok((await client().auth.signInWithPassword({email:a.email,password:replacement})).error,"Deleted account cannot sign in");
+const stale= createClient(origin.origin,anon,{auth:{persistSession:false,autoRefreshToken:false},global:{headers:{Authorization:"Bearer "+session.access_token}}});
+assert.ok((await stale.storage.from(bucket).upload(a.user.id+"/"+randomUUID()+".jpg",bytes,{contentType:"image/jpeg"})).error,"Deleted account cannot upload a new photo");
 for(const [table,owner] of [
   ["profiles","id"],["workout_log","user_id"],["gym_attendance","user_id"],
   ["exercise_progress","user_id"],["meal_plans","user_id"],
@@ -81,4 +111,4 @@ for(const [table,owner] of [
   }
 }
 data(await admin.auth.admin.deleteUser(b.user.id),"delete second synthetic account");
-console.log("PASS disposable Supabase Auth recovery, two-client sync, owner isolation, private photo restore and account cascade");
+console.log("PASS disposable Supabase Auth recovery, two-client sync, owner isolation, private photo restore, reauthenticated deletion retry and account cascade");

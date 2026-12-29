@@ -50,9 +50,14 @@ GROQ_API_KEY=your-server-only-groq-key
 # Optional
 # GROQ_MODEL=your-groq-model
 # AI_GYM_DATA_COLLECTION=1
+# Account deletion is disabled until the deployment's retention policy is verified.
+# REPMARK_ACCOUNT_DELETION_ENABLED=1
+# SUPABASE_SERVICE_ROLE_KEY=[SERVER_ONLY_KEY]
 ```
 
 Keep the Groq key server-side and keep `.env.local` out of source control. Set the Supabase Auth site URL for your deployment and allow `http://localhost:3000/signin` plus your deployed `/signin` URL for email confirmation and recovery.
+
+Account deletion requires the current migration set, a server-only Supabase service-role key and explicit enablement. Test with disposable accounts before enabling it in a hosted deployment. Document provider backup expiry and the procedure for clearing data on other devices. Never expose the service-role key through a public environment variable.
 
 Start the dev server with `npm run dev`, then open [http://localhost:3000](http://localhost:3000). The workspace layout uses the Supabase session to require sign-in. Authenticated API routes validate the access token and enforce data ownership.
 

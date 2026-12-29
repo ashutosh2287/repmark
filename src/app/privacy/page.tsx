@@ -28,7 +28,7 @@ export default function PrivacyPage(){
       <p>Exported files contain fitness information. Keep them private. Clearing browser storage can remove local drafts and preferences, so export or sync important records first.</p>
     </section>
     <section className="gym-card space-y-3"><h2>Account deletion and retention</h2>
-      <p>Complete self-service account deletion is being developed. Cloud backups, provider retention and removal of data on other devices still require verification before Repmark can provide a full deletion and retention commitment.</p>
+      <p>Where account deletion is enabled, Profile → Account includes a password-confirmed deletion control for your account, synced records, profile photos and data on the current device. Export records you want to keep before using it. Cloud backup expiry, provider retention and removal of data on other devices still require verification.</p>
       <p>Signing out ends your session on this device. Saved cloud records remain available to your account. Some device-local feature preferences may remain until cleared.</p>
     </section>
     <div className="flex flex-wrap gap-3"><Link className="gym-primary" href="/signin">Sign in</Link><Link className="gym-secondary" href="/register">Create account</Link></div>

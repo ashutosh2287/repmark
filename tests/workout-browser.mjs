@@ -302,6 +302,41 @@ try{
   }
 
   {
+    const {c,a}=await fixture();
+    try {
+      let submitted=0;
+      await c.route("**/api/account/delete",route=>{
+        if(route.request().method()==="GET")return route.fulfill({json:{enabled:true}});
+        submitted++;
+        const {password,confirmation}=route.request().postDataJSON();
+        assert.equal(confirmation,"DELETE");
+        return password==="synthetic-correct"?route.fulfill({json:{deleted:true}}):route.fulfill({status:403,json:{error:"Password verification failed."}});
+      });
+      await a.evaluate(()=>{
+        const owner=JSON.parse(localStorage.getItem("sb-127-auth-token")).user.id;
+        localStorage.setItem("repmark-favorites:"+owner,"fixture");
+        localStorage.setItem("repmark-favorites:other-owner","retain");
+      });
+      await a.getByRole("button",{name:"Open my profile"}).click();
+      await a.getByText("Delete account",{exact:true}).click();
+      const submit=a.getByRole("button",{name:"Permanently delete account"});
+      assert.equal(await submit.isDisabled(),true);
+      await a.getByLabel("Current password",{exact:true}).fill("synthetic-incorrect");
+      await a.getByLabel("Type DELETE to confirm").fill("DELETE");
+      await submit.click();
+      await a.getByText("Password verification failed.",{exact:true}).waitFor();
+      assert.equal(submitted,1);
+      await a.getByLabel("Current password",{exact:true}).fill("synthetic-correct");
+      await a.evaluate(()=>sessionStorage.setItem("fixture-signed-out","1"));
+      await submit.click();
+      await a.getByRole("heading",{name:"Welcome back"}).waitFor();
+      assert.equal(submitted,2);
+      assert.deepEqual(await a.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith("repmark-favorites:"))),["repmark-favorites:other-owner"]);
+      console.log("PASS confirmed account deletion and scoped device cleanup");
+    } finally {await c.close();}
+  }
+
+  {
     const context=await browser.newContext({viewport:{width:390,height:844},reducedMotion:"reduce"});
     try {
       const page=await context.newPage();
