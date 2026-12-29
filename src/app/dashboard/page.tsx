@@ -11,7 +11,7 @@ import TrainingOverview,{type CameraRecord} from "@/components/TrainingOverview"
 import { combineTrainingSummaries,summarizeTrainingSession,type TrainingSummary } from "@/lib/training-totals";
 import { sameValue } from "@/lib/workout-merge";
 import { localDate } from "@/lib/workout-log";
-import { workoutStorage,updateWorkoutStorage, type WorkoutLogState } from "@/lib/workout-storage";
+import { workoutStorage,updateWorkoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
 
 export default function DashboardPage() {
   const session=useSession();
@@ -36,7 +36,7 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
     async function load(){
       const stored=await workoutStorage<WorkoutLogState|undefined>(userId,"get").catch(()=>undefined);
       if(controller.signal.aborted)return;
-      const local=stored?.entries??[];
+      const local:LocalWorkout[]=stored?.entries??[];
       setHasDraft(!!stored?.draft);
       const completed=(rows:typeof local)=>rows.filter(r=>r.pending!=="delete"&&r.workout.kind==="session").map(r=>summarizeTrainingSession(r.workout));
       if(stored){setWorkouts(completed(local));setWorkoutLoading(false);}
@@ -51,8 +51,8 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
           if(!more)break;
         }
         const latest=await workoutStorage<WorkoutLogState|undefined>(userId,"get").catch(()=>stored);
-        const before=new Map(local.map(row=>[row.workout.id,row]));
-        const after=new Map((latest?.entries??[]).map(row=>[row.workout.id,row]));
+        const before=new Map<string,LocalWorkout>(local.map(row=>[row.workout.id,row]));
+        const after=new Map<string,LocalWorkout>((latest?.entries??[]).map(row=>[row.workout.id,row]));
         for(const [id,row] of after){
           if(row.pending==="delete")remote.delete(id);
           else if(row.workout.kind==="session" && (row.pending==="save" || !sameValue(before.get(id),row)))
