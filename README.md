@@ -4,6 +4,12 @@ Repmark is a fitness website for logging workouts, tracking exercise progress, p
 
 [Open Repmark](https://repmark-eight.vercel.app) · [Workout Log](https://repmark-eight.vercel.app/workouts) · [Dashboard](https://repmark-eight.vercel.app/dashboard)
 
+## Workout history and activity
+
+Workout Log shows weight, rep, or duration bars in saved workouts and previous sets. Drop sets and supersets sync through the workout API. A pending workout stays on the device until the server confirms it, and the history entry shows its sync status.
+
+Activity supports walks, runs, and other outdoor sports. Profile shows recorded distances and, on supported Android devices, daily Health Connect step totals.
+
 ## Current status
 
 | Area | What works today | Status |
