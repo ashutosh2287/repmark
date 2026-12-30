@@ -55,7 +55,7 @@
 .gym-profile-header { justify-content: space-between; }
 .gym-profile-header button { min-width: 44px; min-height: 44px; }
 .gym-profile-panel { display: grid; align-content: start; gap: 18px; }
-.gym-profile-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
+.gym-profile-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; }
 .gym-profile-tabs button { padding-inline: 4px; min-height: 44px; font-size: 13px; }
 .gym-profile-form, .gym-profile-grid { display: grid; gap: 16px; }
 .gym-profile-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -200,3 +200,11 @@
 [data-theme="light"] .gym-activity-ring>div { background:#fffdfa; }
 [data-theme="light"] :is(.gym-activity-ring,.gym-activity-trend) span { color:#5f5750; }
 @media(max-width:360px){.gym-activity-overview{gap:12px}.gym-activity-ring{padding:9px}}
+
+.gym-set-bars { display: grid; gap: 0.5rem; margin-block: 0.5rem; padding: 0; list-style: none; }
+.gym-set-bar-row { display: grid; grid-template-columns: minmax(3.5rem, max-content) minmax(1.5rem, 1fr) auto; gap: 0.25rem 0.55rem; align-items: center; font-size: 0.875rem; }
+.gym-set-bar-row[data-drop] { padding-inline-start: 0.6rem; }
+.gym-set-track { height: 0.625rem; background: #f9731626; border-radius: 0.35rem; overflow: hidden; }
+.gym-set-track i { display: block; height: 100%; background: #f97316; border-radius: inherit; }
+.gym-set-value { font-variant-numeric: tabular-nums; text-align: end; }
+.gym-set-bar-note { grid-column: 1 / -1; }

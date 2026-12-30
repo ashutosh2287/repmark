@@ -15,6 +15,36 @@ test("independent fields merge in either order",()=>{
   const before=base(), reps=change(before,{reps:11}), weight=change(before,{loadKg:30});
   for(const [first,second] of [[reps,weight],[weight,reps]])assert.deepEqual(set(mergeWorkoutChange(before,second,first)),{id:"set",reps:11,loadKg:30,done:false});
 });
+
+const {appendFix,routeStats}=require("../src/lib/walk.ts");
+const {similarRoute,mapFrame}=require("../src/lib/walk-map.ts");
+test("walking splits interpolate kilometre boundaries and exclude paused and missing intervals",()=>{
+  const p=(m,t)=>({latitude:0,longitude:m/111194.926645,accuracy:3,timestamp:t});
+  let route=[];
+  for(let i=0;i<=120;i++)route=appendFix(route,p(i*10,1000+i*5000),1).route;
+  const initial=routeStats(route);
+  assert.ok(Math.abs(initial.metres-1200)<.1);
+  assert.equal(initial.splits.length,2);
+  assert.ok(Math.abs(initial.splits[0].ms-500000)<2);
+  assert.equal(initial.splits[1].metres,200);
+  route=appendFix(route,p(5000,900000),2).route;
+  route=appendFix(route,p(8000,901000),2).route;
+  const bad=appendFix(route,{...p(8010,902000),accuracy:200},3);
+  assert.deepEqual(routeStats(bad.route),initial);
+  assert.equal(route.at(-1).segment,3);
+  assert.equal(mapFrame(route,480,260).path.split("M").length-1,3);
+  assert.equal(similarRoute(route.slice(0,121),route.slice(0,121).reverse()),true);
+  assert.equal(similarRoute(route,route),false);
+  assert.equal(similarRoute(route.slice(0,121),route.slice(0,121).map(p=>({...p,latitude:1}))),false);
+});
+test("route rejects invalid fixes and frames a dateline crossing locally",()=>{
+  const base={latitude:0,longitude:179.999,accuracy:5,timestamp:2000};
+  assert.equal(appendFix([],{...base,latitude:NaN},0).route.length,0);
+  assert.equal(appendFix([],{...base,accuracy:-1},0).route.length,0);
+  const frame=mapFrame([{...base,segment:0},{...base,longitude:-179.999,segment:0}],480,260);
+  assert.ok(frame.background.length>0 && frame.background.length<16);
+  assert.ok(frame.points.every(p=>p.x>=0&&p.x<=480));
+});
 test("same-field conflict requires a recovery decision",()=>{
   const before=base();
   assert.throws(()=>mergeWorkoutChange(before,change(before,{reps:11}),change(before,{reps:12})),WorkoutConflict);
@@ -124,19 +154,32 @@ test("10,000 compact summaries match the full-history totals without carrying se
 
 test("device cleanup recognizes only this account's workout and preference keys",()=>{
   const owner="user-a";
-  for(const key of ["repmark-attendance:user-a","ai-gym:nutrition:user-a:2026-12-28:[]","ai-gym:coach:user-a:profile"])
+  for(const key of ["repmark-attendance:user-a","ai-gym:nutrition:user-a:2026-12-28:[]","ai-gym:coach:user-a:profile","repmark-health-steps:user-a"])
     assert.equal(isAccountStorageKey(key,owner),true);
-  for(const key of ["repmark-attendance:user-b","ai-gym:nutrition:user-aa:2026-12-28:[]","repmark-theme","sb-127-auth-token"])
+  for(const key of ["repmark-attendance:user-b","ai-gym:nutrition:user-aa:2026-12-28:[]","repmark-theme","sb-127-auth-token","repmark-health-steps:user-b"])
     assert.equal(isAccountStorageKey(key,owner),false);
 });
 
-const {activityTotals,acceptLocation}=require("../src/lib/activity.ts");
+const {activityTotals,dailyStepSource,acceptLocation}=require("../src/lib/activity.ts");
 test("daily activity totals do not double count recorded walks",()=>{
   const date="2026-12-28";
   const walk={activity_date:date,scope:"walk",steps:1000,distance_m:700,duration_ms:600000};
   const daily={activity_date:date,scope:"daily",steps:4000,distance_m:null,duration_ms:0};
   assert.deepEqual(activityTotals([walk,daily],date),{steps:4000,distance:700,duration:600000,walks:1,fullDay:true});
   assert.equal(activityTotals([],date).steps,null);
+});
+test("Health Connect steps include days without workouts and preserve manual totals and walk distance",()=>{
+  const date="2026-12-28", otherDay="2026-12-29";
+  const walk={activity_date:date,scope:"walk",steps:1000,distance_m:700,duration_ms:600000};
+  const manual={activity_date:date,scope:"daily",steps:3200,distance_m:null,duration_ms:0};
+  const imported={[date]:4500,[otherDay]:2800,"2026-12-30":0};
+  assert.deepEqual(activityTotals([walk],date,imported),{steps:4500,distance:700,duration:600000,walks:1,fullDay:false});
+  assert.equal(activityTotals([walk,manual],date,imported).steps,3200);
+  assert.equal(activityTotals([walk,manual],undefined,imported).steps,6000);
+  assert.equal(activityTotals([],"2026-12-30",imported).steps,0);
+  assert.equal(dailyStepSource([walk],date,imported),"health");
+  assert.equal(dailyStepSource([walk,manual],date,imported),"manual");
+  assert.equal(dailyStepSource([walk],date,{}),"walks");
 });
 test("walking GPS filters inaccurate readings, location jumps and tracking gaps",()=>{
   const a={latitude:0,longitude:0,accuracy:5,timestamp:1000};
@@ -145,4 +188,23 @@ test("walking GPS filters inaccurate readings, location jumps and tracking gaps"
   assert.equal(acceptLocation(a,{...b,accuracy:90}).metres,0);
   assert.equal(acceptLocation(a,{...b,longitude:1}).metres,0);
   assert.equal(acceptLocation(a,{...b,timestamp:40000}).metres,0);
+});
+
+test("a running fix above walking speed contributes equally to live distance and splits",()=>{
+  const a={latitude:0,longitude:0,accuracy:3,timestamp:1000,segment:1};
+  const b={...a,longitude:.0003,timestamp:6000};
+  const run=appendFix([a],b,1,"Run");
+  assert.ok(run.metres>30);
+  assert.equal(routeStats(run.route,"Run").metres,run.metres);
+  assert.equal(appendFix([a],b,1,"Walk").metres,0);
+});
+
+test("drop reps count toward their parent set and superset exercises count separately",()=>{
+  const workout={id:"test",kind:"session",minutes:5,exercises:[
+    {name:"Bench press",mode:"weighted",sets:[{done:true,reps:8,loadKg:60,round:"r"},{done:true,drop:true,reps:6,loadKg:45,round:"r"}]},
+    {name:"Push-up",mode:"bodyweight",sets:[{done:true,reps:12,round:"r"}]}
+  ]};
+  const {total}=combineTrainingSummaries([summarizeTrainingSession(workout)]);
+  assert.equal(total.sets,2);
+  assert.equal(total.reps,26);
 });

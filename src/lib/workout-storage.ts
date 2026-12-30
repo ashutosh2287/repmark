@@ -1,5 +1,6 @@
 import { sameValue, mergeWorkoutChange, WorkoutConflict } from "./workout-merge";
 import { pause } from "./workout-timing";
+import { apiFetch } from "./api-fetch";
 import type { SavedWorkout, Workout } from "./workout-log";
 
 export type LocalWorkout = SavedWorkout & { pending?: "save" | "delete"; conflict?: boolean };
@@ -103,7 +104,7 @@ export async function fetchWorkoutHistory(token:string,signal?:AbortSignal) {
   const entries:SavedWorkout[]=[];
   for(let page=0;;page++){
     const timeout=AbortSignal.timeout(12000);
-    const result=await fetch("/api/workouts?page="+page,{headers:{Authorization:"Bearer "+token},cache:"no-store",signal:signal?AbortSignal.any([signal,timeout]):timeout});
+    const result=await apiFetch("/api/workouts?page="+page,{headers:{Authorization:"Bearer "+token},cache:"no-store",signal:signal?AbortSignal.any([signal,timeout]):timeout});
     const data=await result.json();
     if(!result.ok) throw new Error(data.error??"Workout history is unavailable.");
     entries.push(...data.items);

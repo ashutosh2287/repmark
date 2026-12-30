@@ -26,6 +26,7 @@ async function handle(request: Request) {
   const id = params.get("id");
   const table = supabase.from("workout_log");
   if (request.method === "GET") {
+    if(params.get("view")==="capabilities")return json({groupedSets:true});
     const page = z.coerce.number().int().min(0).max(100000).safeParse(params.get("page") ?? 0);
     if (!page.success) return json({error:"Invalid page."},400);
     const offset = page.data * 50;

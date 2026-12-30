@@ -1,3 +1,4 @@
+import { saveRepmarkFile } from "./platform-services";
 import type { SavedWorkout } from "./workout-log";
 import type { LocalWorkout, WorkoutLogState } from "./workout-storage";
 import { sameValue } from "./workout-merge";
@@ -31,10 +32,5 @@ export function makeWorkoutExport(state:WorkoutLogState,cloud:SavedWorkout[]|nul
 }
 
 export function downloadWorkoutExport(data:ReturnType<typeof makeWorkoutExport>,date:string) {
-  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
-  const anchor=document.createElement("a");
-  anchor.href=url;anchor.download="repmark-workouts-"+date+".json";
-  document.body.append(anchor);anchor.click();anchor.remove();
-  // Give the browser time to consume the object URL before releasing it.
-  window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+  return saveRepmarkFile(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}), `repmark-workouts-${date}.json`);
 }

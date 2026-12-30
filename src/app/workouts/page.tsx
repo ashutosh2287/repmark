@@ -14,6 +14,7 @@ import { exerciseBodyPart, groupWorkoutHistory, movementKey, previousExerciseSes
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import { makeWorkoutExport, downloadWorkoutExport } from "@/lib/workout-export";
 import { sameValue } from "@/lib/workout-merge";
+import { apiFetch } from "@/lib/api-fetch";
 import { fetchWorkoutHistory, emptyLog, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type Timer, type DraftRecovery } from "@/lib/workout-storage";
 
 const blankSet = (side?: WorkoutSet["side"], warmup?: true): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {}),...(warmup ? {warmup} : {})});
@@ -22,9 +23,12 @@ const numeric = (value: string) => value === "" ? null : Number(value);
 const exerciseKey = (exercise: Pick<WorkoutExercise,"mode"|"name"|"perSide">) => JSON.stringify([exercise.mode, !!exercise.perSide, exercise.name.toLowerCase()]);
 const sideLabel = (side: WorkoutSet["side"]) => side === "left" ? "Left" : side === "right" ? "Right" : "";
 function setLabel(exercise:WorkoutExercise, set:WorkoutSet, index:number) {
-  const count = exercise.sets.slice(0,index+1).filter(row=>row.side===set.side && row.warmup===set.warmup).length;
+  if(set.drop)return "Drop "+exercise.sets.slice(0,index+1).filter(s=>s.drop && s.dropGroup===set.dropGroup).length;
+  const count = exercise.sets.slice(0,index+1).filter(row=>!row.drop && row.side===set.side && row.warmup===set.warmup).length;
   return `${set.side ? sideLabel(set.side)+" · " : ""}${set.warmup ? "Warm-up" : "Set"} ${count}`;
 }
+
+function roundNumber(w:Workout,id:string){return [...new Set(w.exercises.flatMap(ex=>ex.sets.flatMap(s=>s.round?[s.round]:[])))].indexOf(id)+1;}
 
 type Favorites = { workouts: string[]; exercises: string[] };
 const emptyFavorites: Favorites = { workouts: [], exercises: [] };
@@ -48,6 +52,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [busy,setBusy] = useState(false);
   const [storageError,setStorageError] = useState("");
   const [message,setMessage] = useState("");
+  const [syncIssues,setSyncIssues]=useState<Record<string,string>>({});
   const [syncMessage,setSyncMessage] = useState("");
   const [tab,setTab] = useState<"Today"|"History"|"Routines"|"Progress">("Today");
   const [date,setDate] = useState(localDate);
@@ -72,7 +77,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const favoritesKey = `repmark-favorites:${user}`;
 
   useEffect(()=>{
-    if(process.env.NODE_ENV!=="production" || !navigator.onLine || !("serviceWorker" in navigator))return;
+    if(process.env.NEXT_PUBLIC_REPMARK_NATIVE==="1" || process.env.NODE_ENV!=="production" || !navigator.onLine || !("serviceWorker" in navigator))return;
     let cancelled=false;
     const warm=()=>{
       if(!cancelled && navigator.serviceWorker.controller)
@@ -158,40 +163,59 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         if(ticket===queued.current && !unsaved.current)publish(latest);
         channel.current?.postMessage("changed");
       };
+      const issues:Record<string,string>={};
+      setSyncIssues({});
       let conflict=false;
+      let groupsSupported=false;
       const initial=await read();
       if(initial.generation!==generation)return;
       for(const entry of initial.entries.filter(row=>row.pending)){
         const currentRow=(await read()).entries.find(row=>row.workout.id===entry.workout.id);
         if(!sameValue(currentRow,entry))continue;
-        let version=entry.version;
-        if(entry.pending==="delete" && !version){
-          const remote=(await fetchWorkoutHistory(token)).find(row=>row.workout.id===entry.workout.id);
-          if(!remote){
-            await atomic(state=>({...state,entries:state.entries.filter(row=>!sameValue(row,entry))}));
+        try{
+          let version=entry.version;
+          if(entry.pending==="delete" && !version){
+            const remote=(await fetchWorkoutHistory(token)).find(row=>row.workout.id===entry.workout.id);
+            if(!remote){
+              await atomic(state=>({...state,entries:state.entries.filter(row=>!sameValue(row,entry))}));
+              continue;
+            }
+            version=remote.version;
+          }
+          const method=entry.pending==="delete"?"DELETE":entry.version?"PUT":"POST";
+          if(method!=="DELETE" && !groupsSupported && entry.workout.exercises.some(ex=>ex.sets.some(s=>s.round || s.dropGroup))){
+            const capabilities=await apiFetch("/api/workouts?view=capabilities",{headers,cache:"no-store",signal:AbortSignal.timeout(12000)});
+            groupsSupported=capabilities.ok && (await capabilities.json()).groupedSets===true;
+            if(!groupsSupported)throw Error("Server update required for drop sets and supersets.");
+          }
+          const suffix=method==="POST"?"":"?id="+entry.workout.id;
+          const result=await apiFetch("/api/workouts"+suffix,{method,headers:{...headers,"If-Match":String(version)},cache:"no-store",signal:AbortSignal.timeout(12000),
+            body:method==="DELETE"?undefined:JSON.stringify(entry.workout)});
+          if(result.status===409 || result.status===412){
+            conflict=true;
+            await atomic(state=>({...state,entries:state.entries.map(row=>sameValue(row,entry)?{...row,conflict:true}:row)}));
             continue;
           }
-          version=remote.version;
+          if(!result.ok)throw new Error((await result.json().catch(()=>null))?.error??"Cloud sync is unavailable.");
+          const saved:SavedWorkout|null=method==="DELETE"?null:await result.json();
+          if(method!=="DELETE" && (!saved || !Number.isInteger(saved.version) || saved.version<=version ||
+            !sameValue(saved.workout,entry.workout))){
+            throw Error("Server did not confirm this edit. Your changes are still on this device.");
+          }
+          await atomic(state=>({...state,entries:state.entries.flatMap(row=>{
+            if(row.workout.id!==entry.workout.id)return [row];
+            if(sameValue(row,entry))return saved?[saved]:[];
+            // A newer pending update must remain queued. Acknowledging the
+            // earlier version only advances its base version when possible.
+            if(saved && row.pending && row.version===entry.version)return [{...row,version:saved.version}];
+            return [row];
+          })}));
+        }catch(error){
+          issues[entry.workout.id]=error instanceof TypeError || (error instanceof Error && error.name==="TimeoutError")
+            ? "Connection interrupted. Retry sync."
+            : error instanceof Error ? error.message : "Cloud sync is unavailable.";
+          setSyncIssues({...issues});
         }
-        const method=entry.pending==="delete"?"DELETE":entry.version?"PUT":"POST";
-        const suffix=method==="POST"?"":"?id="+entry.workout.id;
-        const result=await fetch("/api/workouts"+suffix,{method,headers:{...headers,"If-Match":String(version)},cache:"no-store",signal:AbortSignal.timeout(12000),
-          body:method==="DELETE"?undefined:JSON.stringify(entry.workout)});
-        if(result.status===409 || result.status===412){
-          conflict=true;
-          await atomic(state=>({...state,entries:state.entries.map(row=>sameValue(row,entry)?{...row,conflict:true}:row)}));
-          continue;
-        }
-        if(!result.ok)throw new Error((await result.json().catch(()=>null))?.error??"Cloud sync is unavailable.");
-        const saved:SavedWorkout|null=method==="DELETE"?null:await result.json();
-        await atomic(state=>({...state,entries:state.entries.flatMap(row=>{
-          if(row.workout.id!==entry.workout.id)return [row];
-          if(sameValue(row,entry))return saved?[saved]:[];
-          // A newer pending update must remain queued. Acknowledging the
-          // earlier version only advances its base version when possible.
-          if(saved && row.pending && row.version===entry.version)return [{...row,version:saved.version}];
-          return [row];
-        })}));
       }
       const beforeFetch=await read();
       const server=await fetchWorkoutHistory(token);
@@ -204,7 +228,10 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         for(const before of beforeFetch.entries)if(!state.entries.some(row=>row.workout.id===before.workout.id))merged.delete(before.workout.id);
         return {...state,entries:[...merged.values()]};
       });
-      setSyncMessage(conflict?"Some workouts need a sync decision.":"Synced");
+      const remaining=(await read()).entries.some(row=>row.pending);
+      setSyncMessage(conflict?"Some workouts need a sync decision."
+        : Object.keys(issues).length ? "Some workouts are still saved on this device."
+        : remaining ? "More changes are waiting to sync." : "Synced");
     }
     try{
       if(navigator.locks)await navigator.locks.request("repmark-workout-sync:"+user,run);
@@ -319,10 +346,41 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   function addSets(exercise:WorkoutExercise, sides:WorkoutSet["side"][], warmup?: true) {
     changeExercise(exercise.id, ex=>{
       const added = sides.slice(0,Math.max(0,50-ex.sets.length)).map(side=>{
-        const previous=ex.sets.findLast(set=>set.side===side && set.warmup===warmup);
-        return previous ? repeatSet(previous) : blankSet(side,warmup);
+        const previous=ex.sets.findLast(set=>!set.drop && set.side===side && set.warmup===warmup);
+        return previous ? {...repeatSet(previous),round:undefined,dropGroup:undefined} : blankSet(side,warmup);
       });
       return {...ex,sets: warmup ? [...ex.sets.filter(set=>set.warmup),...added,...ex.sets.filter(set=>!set.warmup)] : [...ex.sets,...added]};
+    });
+  }
+  function addDrop(ex:WorkoutExercise, parent:WorkoutSet) {
+    changeExercise(ex.id,current=>{
+      if(current.sets.length>=50)return current;
+      const group=parent.dropGroup??crypto.randomUUID();
+      const sets=current.sets.map(row=>row.id===parent.id?{...row,dropGroup:group}:row);
+      const index=sets.findLastIndex(row=>row.dropGroup===group);
+      sets.splice(index+1,0,{...repeatSet(sets[index]),drop:true,loadKg:null,reps:null});
+      return {...current,sets};
+    });
+  }
+  function linkRound(first:WorkoutSet, secondId:string){
+    const group=first.round??crypto.randomUUID();
+    edit(w=>({...w,exercises:w.exercises.map(ex=>{
+      const members=ex.sets.filter(s=>s.id===first.id || s.id===secondId);
+      return {...ex,sets:ex.sets.map(s=>members.some(m=>m.id===s.id || (m.dropGroup && m.dropGroup===s.dropGroup))?{...s,round:group}:s)};
+    })}));
+  }
+  function addRound(round:string){
+    const id=crypto.randomUUID();
+    edit(w=>{
+      if(w.exercises.some(ex=>ex.sets.length+ex.sets.filter(s=>s.round===round).length>50))return w;
+      return {...w,exercises:w.exercises.map(ex=>{
+        const groups=new Map<string,string>();
+        const added=ex.sets.filter(s=>s.round===round).map(s=>{
+          if(s.dropGroup && !groups.has(s.dropGroup))groups.set(s.dropGroup,crypto.randomUUID());
+          return {...repeatSet(s),round:id,dropGroup:s.dropGroup?groups.get(s.dropGroup):undefined};
+        });
+        return {...ex,sets:[...ex.sets,...added]};
+      })};
     });
   }
   function startSet(ex:WorkoutExercise,set:WorkoutSet) {
@@ -336,6 +394,12 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     if (!set.done && set.startMs===undefined && (tracksTime(exercise.mode) ? !set.seconds : !set.reps)) {
       setMessage(tracksTime(exercise.mode) ? "Enter seconds before marking this set done." : "Enter reps before marking this set done.");
       return;
+    }
+    if(!set.done && set.drop && !exercise.sets.find(s=>!s.drop && s.dropGroup===set.dropGroup)?.done){
+      setMessage("Complete the main set before its drops.");return;
+    }
+    if(set.done && !set.drop && set.dropGroup && exercise.sets.some(s=>s.drop && s.done && s.dropGroup===set.dropGroup)){
+      setMessage("Unmark the drops before the main set.");return;
     }
     setMessage("");
     const now=Date.now();
@@ -430,7 +494,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       const local=await workoutStorage<WorkoutLogState|undefined>(user,"get").catch(()=>undefined);
       const snapshot=unsaved.current?current.current:local??current.current;
       const archive=makeWorkoutExport(snapshot,remote);
-      downloadWorkoutExport(archive,localDate());
+      if (!await downloadWorkoutExport(archive,localDate())) return;
       setMessage(remote?"Workout history exported with this device's pending changes and drafts.":"Device-only workout export downloaded. Connect to export all cloud workouts.");
     } catch {setMessage("Could not download the workout export. Try again.");}
     finally{setExporting(false);}
@@ -456,7 +520,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       ? sets.reduce((sum,set)=>sum+(set.loadKg??0)*(set.reps??0),0) : null;
     const loads=sets.flatMap(set=>set.loadKg===null?[]:[set.loadKg]);
     const maxLoad=loads.length?Math.max(...loads):null;
-    return [{workout,total,volume,maxLoad,setCount:sets.length}];
+    return [{workout,total,volume,maxLoad,setCount:sets.filter(s=>!s.drop).length}];
   });
   const peak = Math.max(1,...trend.map(point=>point.total));
   const catalogMatch=exerciseCatalog.find(ex=>exerciseNameKey(ex.name)===exerciseNameKey(exerciseName));
@@ -478,7 +542,11 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   function copyPrevious() {
     if (!past || !preview || cannotCopy || !draft) return;
     const id=destination?.id ?? crypto.randomUUID();
-    const sets=[...existingRows,...previousRows.map(repeatSet)];
+    const groups=new Map<string,string>();
+    const sets=[...existingRows,...previousRows.map(row=>{
+      if(row.dropGroup && !groups.has(row.dropGroup))groups.set(row.dropGroup,crypto.randomUUID());
+      return {...repeatSet(row),round:undefined,dropGroup:row.dropGroup?groups.get(row.dropGroup):undefined};
+    })];
     if(destination) changeExercise(id,ex=>({...ex,sets}));
     else edit(w=>({...w,exercises:[...w.exercises,{id,name:preview.name,mode,perSide,bodyPart:past.exercises[0].bodyPart,sets}]}));
     if(!preview.id){setExerciseName("");setPerSide(false);}
@@ -504,12 +572,20 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     setPerSide(false);
   }
 
+  function syncLabel(row:LocalWorkout){
+    if(row.conflict)return "Review sync conflict";
+    if(busy)return "Syncing…";
+    if(syncMessage==="Waiting for connection")return syncMessage;
+    return syncIssues[row.workout.id]??"Pending sync";
+  }
+
   function workoutDetails(row: LocalWorkout) {
     return <>
       <ul className="gym-workout-exercises">{row.workout.exercises.map(ex=>{const times=exerciseTimes(ex); return <li key={ex.id}>
         <strong>{ex.name}</strong>
         <TimingSummary exercise={ex} times={times}/>
-        <ul>{ex.sets.map((set,index)=><li key={set.id}>{setLabel(ex,set,index)} · {tracksTime(ex.mode) ? `${set.seconds} s` : `${set.reps} reps`}{tracksWeight(ex.mode)&&set.loadKg!==null ? ` · ${Number(set.loadKg.toFixed(2))} kg` : ""}{set.startMs!==undefined && set.endMs!==undefined ? " · Set time "+formatTime(set.endMs-set.startMs) : row.workout.kind==="session" ? " · Time unrecorded" : ""}{times.rests.has(set.id) && " · Rest before "+formatTime(times.rests.get(set.id)!)}</li>)}</ul>
+        <SetBars exercise={ex} unit={unit} showTiming={row.workout.kind==="session"}
+          roundLabel={id=>"Superset round "+roundNumber(row.workout,id)}/>
       </li>})}</ul>
       {row.workout.notes && <p className="mt-3 whitespace-pre-wrap break-words">{row.workout.notes}</p>}
     </>;
@@ -588,7 +664,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </div>
         <label className="gym-field">Notes<textarea maxLength={2000} value={draft.workout.notes} onChange={e=>edit(w=>({...w,notes:e.target.value}))}/></label>
         </div></details>
-        {draft.timer && !activeSet && lastSet?.endMs!==undefined && <WorkoutClock timer={draft.timer}>{ms=>{
+        {draft.timer && !activeSet && lastSet?.endMs!==undefined && !allSets.some(s=>!s.done && ((lastSet.dropGroup && s.dropGroup===lastSet.dropGroup) || (lastSet.round && s.round===lastSet.round))) && <WorkoutClock timer={draft.timer}>{ms=>{
           const rest=Math.max(0,ms-lastSet.endMs);
           const target=(draft.restTarget??90)*1000;
           return <p className="font-semibold tabular-nums">Rest · {formatTime(rest)}{target>0 && (rest>=target?" · Target reached":" / "+formatTime(target))}{paused && " · Paused"}</p>;
@@ -607,12 +683,23 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             {ex.perSide && <p className="text-xs text-zinc-400">Left and right are logged independently.</p>}
             {ex.sets.map((set,index)=> <div key={set.id} className="gym-workout-set flex flex-wrap items-end gap-2 rounded-lg bg-zinc-900 p-2">
               <span className={`gym-set-label py-2 text-sm ${set.side||set.warmup?"basis-full font-semibold text-orange-300":""}`}>{setLabel(ex,set,index)}</span>
+              {tracksWeight(ex.mode) && <label className="gym-field flex-1 min-w-20">{ex.name.toLowerCase().startsWith("weighted ")?"Added weight":"Weight"} ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
               {tracksTime(ex.mode) ? <label className="gym-field flex-1 min-w-20">Seconds<input type="number" min="1" step="1" value={set.seconds??""} onChange={e=>changeSet(ex.id,set.id,{seconds:numeric(e.target.value)})}/></label>
                 : <label className="gym-field flex-1 min-w-16">Reps<input type="number" min="1" step="1" value={set.reps??""} onChange={e=>changeSet(ex.id,set.id,{reps:numeric(e.target.value)})}/></label>}
-              {tracksWeight(ex.mode) && <label className="gym-field flex-1 min-w-20">{ex.name.toLowerCase().startsWith("weighted ")?"Added weight":"Weight"} ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
               {draft.timer && !set.done && !activeSet && <button className="gym-primary" disabled={paused} onClick={()=>startSet(ex,set)}>Start {set.warmup?"warm-up":"set"}</button>}
               {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?<WorkoutClock timer={draft.timer}>{ms=>"Done · "+formatTime(ms-set.startMs)}</WorkoutClock>:"Mark done"}</button>}
-              <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id)}))}>×</button>
+              {!set.warmup && !set.drop && <details className="basis-full"><summary>Set options{set.round?" · Superset":""}</summary>
+                <div className="flex flex-wrap items-end gap-2 py-2">
+                {tracksWeight(ex.mode) && <button className="gym-secondary" disabled={ex.sets.length>=50} onClick={()=>addDrop(ex,set)}>Add drop</button>}
+                <label className="gym-field">Superset with<select value="" onChange={e=>e.target.value && linkRound(set,e.target.value)}>
+                  <option value="">Choose another exercise set</option>
+                  {draft.workout.exercises.filter(other=>other.id!==ex.id && !(set.round && other.sets.some(s=>s.round===set.round))).flatMap(other=>other.sets.flatMap((s,i)=>s.drop || s.warmup || s.round?[]:[<option key={s.id} value={s.id}>{other.name} · {setLabel(other,s,i)}</option>]))}
+                </select></label>
+                {set.round && <><button className="gym-secondary" onClick={()=>addRound(set.round!)}>Add round</button>
+                <button className="gym-secondary" onClick={()=>changeExercise(ex.id,e=>({...e,sets:e.sets.map(s=>s.round===set.round?{...s,round:undefined}:s)}))}>Unlink exercise</button></>}
+                </div></details>}
+              {set.round && <small className="basis-full">Superset round {roundNumber(draft.workout,set.round)} · {draft.workout.exercises.filter(e=>e.sets.some(s=>s.round===set.round)).map(e=>e.name).join(" + ")}</small>}
+              <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id && !(!set.drop && set.dropGroup && row.dropGroup===set.dropGroup))}))}>×</button>
             </div>)}
             <div className="flex flex-wrap gap-2">
               <button className="gym-secondary" disabled={ex.sets.length>=(ex.perSide?49:50)} onClick={()=>addSets(ex,ex.perSide?["left","right"]:[undefined])}>{ex.perSide?"Add both sides":"Add set"}</button>
@@ -692,7 +779,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             {historyDays.length ? <div className="gym-history-days">{historyDays.map(day=><details key={day.date} className="gym-history-day">
               <summary><strong>{formatDate(day.date)}, {day.date.slice(0,4)}</strong><span>{day.rows.length} {day.rows.length===1?"workout":"workouts"}</span><span className="gym-history-tags">{[...day.parts].join(" · ") || "No tagged working sets"}</span></summary>
               <div><button type="button" className="gym-secondary my-2" onClick={()=>openDayDeletion(day.date)}>Delete day&apos;s workouts</button>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
-                <summary>{row.workout.title} · {workoutDuration(row.workout)}{row.pending ? " · Pending sync" : ""}</summary>
+                <summary>{row.workout.title} · {workoutDuration(row.workout)}{row.pending ? " · "+syncLabel(row) : ""}</summary>
                 <div className="mt-2 flex gap-2 items-center"><FavoriteButton name={row.workout.title} pressed={favorites.workouts.includes(row.workout.id)} onToggle={()=>toggleFavorite("workouts",row.workout.id)}/><span className="text-sm text-zinc-400">{row.workout.exercises.length} exercises</span></div>
                 {workoutDetails(row)}{workoutActions(row)}
               </details>)}</div>
@@ -706,9 +793,9 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             <thead><tr><th scope="col">Workout</th><th scope="col" className="gym-table-wide">Date</th><th scope="col" className="gym-table-wide">Time</th><th scope="col" className="gym-table-wide">Exercises</th><th scope="col" className="gym-table-wide">Work sets</th><th scope="col"><span className="sr-only">Favorite</span></th></tr></thead>
             <tbody>{tableRows.map(row=>{
               const {workout}=row;
-              const sets=workout.exercises.reduce((count,exercise)=>count+exercise.sets.filter(set=>!set.warmup).length,0);
+              const sets=workout.exercises.reduce((count,exercise)=>count+exercise.sets.filter(set=>!set.warmup && !set.drop).length,0);
               return <tr key={workout.id}>
-                <td><details><summary><strong>{workout.title}</strong><span className="gym-table-compact">{formatDate(workout.date)} · {workoutDuration(workout)} · {workout.exercises.length} exercises · {sets} work sets</span>{row.pending && <small className="block">Pending sync</small>}</summary>{workoutDetails(row)}{workoutActions(row)}</details></td>
+                <td><details><summary><strong>{workout.title}</strong><span className="gym-table-compact">{formatDate(workout.date)} · {workoutDuration(workout)} · {workout.exercises.length} exercises · {sets} work sets</span>{row.pending && <small className="block">{syncLabel(row)}</small>}</summary>{workoutDetails(row)}{workoutActions(row)}</details></td>
                 <td className="gym-table-wide">{formatDate(workout.date)}</td><td className="gym-table-wide">{workoutDuration(workout)}</td><td className="gym-table-wide">{workout.exercises.length}</td><td className="gym-table-wide">{sets}</td>
                 <td><FavoriteButton name={workout.title} pressed={favorites.workouts.includes(workout.id)} onToggle={()=>toggleFavorite("workouts",workout.id)}/></td>
               </tr>;
@@ -740,16 +827,40 @@ function WorkoutClock({timer,children}:{timer?:Timer;children:(ms:number)=>React
   return children(timer?elapsed(timer,now):0);
 }
 
+function SetBars({exercise,unit,showTiming=false,roundLabel}:{
+  exercise:WorkoutExercise;unit:"kg"|"lb";showTiming?:boolean;roundLabel?:(id:string)=>string;
+}){
+  const weighted=tracksWeight(exercise.mode), timed=tracksTime(exercise.mode);
+  const metric=(set:WorkoutSet)=>weighted?set.loadKg:timed?set.seconds:set.reps;
+  const max=Math.max(1,...exercise.sets.map(set=>metric(set)??0));
+  const {rests}=exerciseTimes(exercise);
+  return <ul className="gym-set-bars" aria-label={exercise.name+" sets"}>
+    {exercise.sets.map((set,index)=>{
+      const measurement=timed?set.seconds:set.reps;
+      const amount=measurement==null?"Unknown":measurement+(timed?" s":" reps");
+      const load=set.loadKg===null?null:Number((unit==="kg"?set.loadKg:set.loadKg/.45359237).toFixed(2));
+      const measured=metric(set);
+      const startsDrop=!!set.dropGroup && !set.drop && exercise.sets.some(row=>row.drop && row.dropGroup===set.dropGroup);
+      const setTime=set.startMs!==undefined && set.endMs!==undefined?formatTime(set.endMs-set.startMs):null;
+      return <li key={set.id} className="gym-set-bar-row" data-drop={set.drop || undefined}>
+        {(startsDrop || set.round) && <small className="gym-set-bar-note">{[startsDrop?"Drop set":null,
+          set.round?(roundLabel?.(set.round)??"Superset"):null].filter(Boolean).join(" · ")}</small>}
+        <span>{setLabel(exercise,set,index)}</span>
+        <div aria-hidden="true" className="gym-set-track"><i style={{width:(measured??0)/max*100+"%"}}/></div>
+        <span className="gym-set-value">{weighted && load!==null?load+" "+unit+" × ":""}{amount}</span>
+        {(showTiming || rests.has(set.id)) && <small className="gym-set-bar-note">
+          {showTiming && (setTime?"Set time "+setTime:"Time unrecorded")}
+          {rests.has(set.id) && (showTiming?" · ":"")+"Rest before "+formatTime(rests.get(set.id)!)}
+        </small>}
+      </li>;
+    })}
+  </ul>;
+}
+
 function PreviousTable({history,unit}:{history:PreviousExerciseSession;unit:"kg"|"lb"}) {
   const working=history.exercises.flatMap(ex=>ex.sets.filter(set=>!set.warmup));
-  return <div className="space-y-3"><p className="text-sm">{working.length} working sets · {working.reduce((n,set)=>n+(set.reps??0),0)} working reps</p>
-    {history.exercises.map(ex=>{
-      const rests=exerciseTimes(ex).rests;
-      return <table key={ex.id} className="training-table" aria-label={ex.name+" previous sets"}><thead><tr><th>Set</th>{tracksWeight(ex.mode)&&<th>Weight ({unit})</th>}
-        <th>{tracksTime(ex.mode)?"Seconds":"Reps"}</th><th>Rest before</th></tr></thead><tbody>{ex.sets.map((set,i)=><tr key={set.id}>
-          <th scope="row">{setLabel(ex,set,i)}</th>{tracksWeight(ex.mode)&&<td>{set.loadKg==null?"—":Number((unit==="kg"?set.loadKg:set.loadKg/.45359237).toFixed(2))}</td>}
-          <td>{(tracksTime(ex.mode)?set.seconds:set.reps)??"—"}</td><td>{rests.has(set.id)?formatTime(rests.get(set.id)!):"—"}</td></tr>)}</tbody></table>;
-    })}</div>;
+  return <div className="space-y-3"><p className="text-sm">{working.filter(s=>!s.drop).length} working sets · {working.reduce((n,set)=>n+(set.reps??0),0)} working reps</p>
+    {history.exercises.map(ex=><SetBars key={ex.id} exercise={ex} unit={unit}/>)}</div>;
 }
 
 function PreviousSets({history,started,unit,onPreview}:{history?:PreviousExerciseSession;started:boolean;unit:"kg"|"lb";onPreview:()=>void}) {

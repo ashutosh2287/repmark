@@ -4,13 +4,19 @@ Repmark is a fitness website for logging workouts, tracking exercise progress, p
 
 [Open Repmark](https://repmark-eight.vercel.app) · [Workout Log](https://repmark-eight.vercel.app/workouts) · [Dashboard](https://repmark-eight.vercel.app/dashboard)
 
+## Workout history and activity
+
+Workout Log shows weight, rep, or duration bars in saved workouts and previous sets. Drop sets and supersets sync through the workout API. A pending workout stays on the device until the server confirms it, and the history entry shows its sync status.
+
+Activity supports walks, runs, and other outdoor sports. Profile shows recorded distances and, on supported Android devices, daily Health Connect step totals.
+
 ## Current status
 
 | Area | What works today | Status |
 | --- | --- | --- |
 | **Workout Log** · `/workouts` | Log warm-ups and working sets, track each side independently, preview and reuse previous sets, edit saved workouts, and save routines. | Drafts persist on the device per account. Finished workouts queue for Supabase sync. |
 | **Dashboard** · `/dashboard` | Explore workout time, working sets, reps, and sessions by period. View body-part and exercise breakdowns and mark today's gym visit. | Training totals use completed manual logs. The final **Recorded sessions** card shows Form Trainer activity. |
-| **Activity** · `/activity` | Record walking sessions, manual daily steps and distance, walking goals, seven-day activity and history. | Foreground GPS and supported motion sensors provide estimates; manual entry works on other devices. Native all-day health synchronization is planned separately. |
+| **Activity** · `/activity` | Record walking sessions, manual daily steps and distance, walking goals, seven-day activity and history. | Browser and installed PWA recording pause when hidden. Manual entry is available. |
 | **Nutrition** · `/nutrition` | Choose multiple goals, estimate energy and macro targets, build a meal plan, and save or export it. | Targets use the built-in calculator. Meal planning runs in the app. Saved meal plans use Supabase, and meal check-offs stay on the device. |
 | **Coach** · `/coach` | Chat about training, view workout plans, save answers on the device, and download a PDF. | The standard Coach uses Groq. The development build also offers a local Ollama chat preview using Qwen2.5:3B and a trained passage selector. |
 | **Form Trainer** · `/form-coach` | Track reps, sets, and joint angles with MoveNet, calibrate movement, use voice cues, and review session ratings. | Rating history and personal recognition examples stay in the browser. Session totals can be saved to Supabase. On-camera candidate analysis and stable-arm tracking are development previews. |
@@ -30,7 +36,7 @@ Repmark is a fitness website for logging workouts, tracking exercise progress, p
 
 ## Walking activity
 
-Open the Walking activity card on Dashboard. Choose outdoor or indoor mode, start a walk and keep the web app visible. Pause, resume, finish and review the recorded steps and distance before saving. You can also enter walking sessions or full-day totals manually, set goals, edit history and export activity. Full-day entries take precedence over the recorded walks for the corresponding metric, avoiding double counting. Walking metrics stay separate from gym attendance and workout sets. See [activity implementation plan](ACTIVITY_TRACKING_PLAN.md) for the later native integration.
+Open **Activity → Walking tracker** and choose Indoor or Outdoor. Keep the browser or installed PWA visible. Pause and resume as needed, then finish and review your walk. GPS routes stay on this device by default. Load streets to request map tiles from OpenStreetMap. In history, open Walk details to compare sessions, see splits, optionally sync a private route or export a PNG stats story. Daily entries take priority over individual walks for the same metric. Apply the walk_details migration for cross-device details.
 
 ## Reading your training history
 
