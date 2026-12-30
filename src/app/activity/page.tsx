@@ -5,17 +5,19 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@supabase/auth-helpers-react";
 import {
   activityTotals,
-  dailyStepSource,
+
   formatActivityTime,
   formatDistance,
   formatPace,
   type ActivityRecord,
 } from "@/lib/activity";
 import { useActivity } from "@/lib/use-activity";
+
 import { localDate } from "@/lib/workout-log";
 
 import { useWalkRecorder } from "@/lib/use-walk-recorder";
-import { localRouteKey, routeStats } from "@/lib/walk";
+import { localRouteKey, routeStats, sports, footSport, type Sport } from "@/lib/walk";
+import RecorderPreview from "@/components/RecorderPreview";
 import WalkMap from "@/components/WalkMap";
 import WalkDetail from "@/components/WalkDetail";
 import WalkStory from "@/components/WalkStory";
@@ -42,19 +44,24 @@ export default function ActivityPage() {
 
 function Activity({ userId }: { userId: string }) {
   const activity = useActivity(userId);
+  const [preview,setPreview]=useState<Sport|null>(null);
+  const [search,setSearch]=useState("");
   const [date, setDate] = useState(localDate);
+  const [historyOpen,setHistoryOpen]=useState(false);
   const [period, setPeriod] = useState("week");
   const [mode, setMode] = useState<"outdoor" | "indoor">("outdoor");
   const recorder = useWalkRecorder(userId);
   const { draft, elapsed } = recorder;
   const [showMap, setShowMap] = useState(true);
+  const [syncRoute,setSyncRoute]=useState(false);
   const [keepRoute, setKeepRoute] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   function selectWalk(id: string | null) {
     const url = new URL(window.location.href);
     url.searchParams.delete("walk");
     const suffix = id ? "walk=" + encodeURIComponent(id) : "";
-    url.hash = suffix;
+    url.hash =
+      process.env.NEXT_PUBLIC_REPMARK_NATIVE === "1" ? "/activity" + (id ? "?" + suffix : "") : suffix;
     if (id && id !== selected) history.pushState({ repmarkWalk: id }, "", url);
     else history.replaceState(null, "", url);
     setSelected(id);
@@ -78,7 +85,13 @@ function Activity({ userId }: { userId: string }) {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    if (process.env.NODE_ENV !== "production" || !navigator.onLine || !("serviceWorker" in navigator)) return;
+    if (
+      process.env.NEXT_PUBLIC_REPMARK_NATIVE === "1" ||
+      process.env.NODE_ENV !== "production" ||
+      !navigator.onLine ||
+      !("serviceWorker" in navigator)
+    )
+      return;
     const warm = () => {
       if (navigator.serviceWorker.controller)
         void fetch("/activity", {
@@ -100,19 +113,21 @@ function Activity({ userId }: { userId: string }) {
   async function finish() {
     const value = await recorder.finish();
     if (!value) return;
-    const stats = routeStats(value.route ?? []);
+    const stats = routeStats(value.route ?? [],value.sport);
+    setSyncRoute(false);
     setKeepRoute(true);
     editRecord({
       ...initialRecord(value.date),
       id: value.id,
       mode: value.mode,
-      steps: value.steps,
+      steps: footSport(value.sport) ? value.steps : null,
       distance_m: value.metres === null ? null : Math.round(value.metres),
       duration_ms: Math.min(86400000, value.elapsed),
       step_source: value.steps === null ? "unknown" : "motion",
       distance_source: value.metres === null ? "unknown" : "gps",
       time_zone: value.timeZone,
       walk_details: {
+        sport: value.sport ?? "Walk",
         started: value.began,
         sensor: value.sensor,
         elapsedMs: value.began
@@ -145,26 +160,27 @@ function Activity({ userId }: { userId: string }) {
         return;
       }
     }
-    if (activity.save(record)) {
+    const saved = draft?.id===record.id && syncRoute && keepRoute && draft.route?.length
+      ? {...record, walk_details:{...record.walk_details,sharedRoute:draft.route}}
+      : record;
+    if (activity.save(saved)) {
       if (draft?.id === record.id) void recorder.clear();
-      setDate(record.activity_date);
+      setPreview(null);
+      setDate(localDate());
       setManual(null);
       setNotice("Activity saved on this device. It will sync when connected.");
       if (record.scope === "walk") selectWalk(record.id);
     }
   }
-  const totals = activityTotals(activity.records, date, {});
-  const source = dailyStepSource(activity.records, date, {});
 
-  const percentage = Math.min(100, ((totals.steps ?? 0) / activity.goals.steps) * 100);
   const startDate = new Date(date + "T12:00:00");
   if (period === "week") startDate.setDate(startDate.getDate() - 6);
   else if (period === "month") startDate.setDate(1);
-  else startDate.setMonth(0, 1);
+  else if(period==="year") startDate.setMonth(0, 1);
   const filtered = activity.records.filter(
-    (row) => row.activity_date >= localDate(startDate) && row.activity_date <= date,
+    (row) => (period==="all" || row.activity_date >= localDate(startDate)) && row.activity_date <= date,
   );
-  const rangeTotals = activityTotals(filtered);
+  const rangeTotals = activityTotals(filtered.filter(r=>r.scope==="walk"));
   function exportActivity() {
     const blob = new Blob(
       [
@@ -192,16 +208,6 @@ function Activity({ userId }: { userId: string }) {
       setNotice("Could not export activity. Try again."),
     );
   }
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const day = new Date(date + "T12:00:00");
-    day.setDate(day.getDate() - 6 + index);
-    const key = localDate(day);
-    return {
-      key,
-      label: day.toLocaleDateString(undefined, { weekday: "short" }),
-      steps: activityTotals(activity.records, key, {}).steps,
-    };
-  });
   const detail = selected
     ? activity.records.find((row) => row.id === selected && row.scope === "walk")
     : null;
@@ -246,7 +252,7 @@ function Activity({ userId }: { userId: string }) {
         <div>
           <h1 className="gym-title">Activity</h1>
           <p className="gym-subtitle">
-            Track walking, steps and distance. Your gym workout history stays separate.
+            Record an activity or revisit a saved route.
           </p>
         </div>
         <button type="button" className="gym-secondary" onClick={exportActivity}>
@@ -282,92 +288,25 @@ function Activity({ userId }: { userId: string }) {
           Walk summaries synced. Additional walk details are saved here until the server supports them.
         </p>
       )}
-      <section className="gym-card space-y-4">
-        <div className="flex flex-wrap justify-between gap-3 items-center">
-          <h2>Daily activity</h2>
-          <label className="gym-field">
-            Date
-            <input
-              type="date"
-              max={localDate()}
-              value={date}
-              onChange={(e) => {
-                if (e.target.value) setDate(e.target.value);
-              }}
-            />
-          </label>
-        </div>
-        <div className="gym-activity-overview">
-          <div
-            className="gym-activity-ring"
-            style={{ background: `conic-gradient(#f97316 ${percentage}%,#80808035 0)` }}
-          >
-            <div>
-              <strong>{totals.steps?.toLocaleString() ?? "—"}</strong>
-              <span>{source === "walks" ? "Recorded steps" : "Daily steps"}</span>
-            </div>
-          </div>
-          <div className="space-y-3">
-            <div>
-              <p className="gym-subtitle">Walking distance</p>
-              <strong className="gym-metric">{formatDistance(totals.distance)}</strong>
-            </div>
-            <div>
-              <p className="gym-subtitle">Walk time</p>
-              <strong>{formatActivityTime(totals.duration)}</strong>
-            </div>
-            <p className="gym-subtitle">
-              Goal {activity.goals.steps.toLocaleString()} steps · {formatDistance(activity.goals.distance_m)}
-            </p>
-          </div>
-        </div>
+      {!draft && !preview && !manual && <section className="gym-card space-y-3" aria-label="Choose an activity">
+        {(["Run","Walk"] as const).map(sport=><div key={sport} className="flex items-center justify-between gap-3 border-b border-current/15 pb-3">
+          <button className="text-lg font-semibold py-2" onClick={()=>setPreview(sport)}>{sport} ›</button>
+          <button className="gym-primary" disabled={recorder.busy} onClick={()=>{setPreview(sport);void recorder.start("outdoor",sport);}}>Start {sport.toLowerCase()}</button>
+        </div>)}
+        <details><summary>More sports</summary><label className="gym-field">Search sports<input value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        <div className="flex flex-wrap gap-2 py-2">{sports.filter(s=>s.toLowerCase().includes(search.toLowerCase())).map(s=><button key={s} className="gym-secondary" onClick={()=>setPreview(s)}>{s}</button>)}</div></details>
+        <button className="gym-secondary" onClick={()=>editRecord(initialRecord(date))}>Log manually</button>
+      </section>}
+      {(preview || draft) && !manual && <section id="live-walk" className="gym-card space-y-4 scroll-mt-24">
+        <h2>{draft?.sport ?? preview ?? "Walk"}</h2>
         <p className="gym-subtitle">
-          {source === "manual" ? "Steps entered manually." : "Steps from walks recorded in Repmark."}{" "}
-          {activity.pending ? `${activity.pending} pending sync` : ""}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            className="gym-primary"
-            onClick={() => document.getElementById("live-walk")?.scrollIntoView({ behavior: "smooth" })}
-          >
-            {draft ? "Go to walk" : "Start walk"}
-          </button>
-          <button className="gym-secondary" onClick={() => editRecord(initialRecord(date))}>
-            Log manually
-          </button>
-          <button
-            className="gym-secondary"
-            onClick={() => editRecord({ ...initialRecord(date), scope: "daily" })}
-          >
-            Enter daily totals
-          </button>
-        </div>
-      </section>
-      <section id="live-walk" className="gym-card space-y-4 scroll-mt-24">
-        <h2>Walking tracker</h2>
-        <p className="gym-subtitle">
-          {
-            "Keep this page visible while recording. Locking the screen or switching apps pauses this walk. Browser motion steps are estimates."
-          }
+          {recorder.native
+            ? "Start here to record with the screen locked. Android uses your phone’s step sensor and outdoor GPS when available."
+            : "Keep this page visible while recording. Locking the screen or switching apps pauses this walk. Browser motion steps are estimates."}
         </p>
         {recorder.status && <p role="status">{recorder.status}</p>}
         {draft ? (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div>
-                <p className="gym-subtitle">Active time</p>
-                <strong>{formatActivityTime(elapsed)}</strong>
-              </div>
-              <div>
-                <p className="gym-subtitle">{"Estimated steps"}</p>
-                <strong>{draft.steps ?? "—"}</strong>
-              </div>
-              <div>
-                <p className="gym-subtitle">{draft.mode === "outdoor" ? "GPS distance" : "Distance"}</p>
-                <strong>{draft.mode === "indoor" ? "Enter at finish" : formatDistance(draft.metres)}</strong>
-              </div>
-            </div>
-            <p>Average pace {formatPace(elapsed, draft.metres)}</p>
             {draft.mode === "outdoor" && (
               <>
                 <button className="gym-secondary" onClick={() => setShowMap(!showMap)}>
@@ -376,6 +315,23 @@ function Activity({ userId }: { userId: string }) {
                 {showMap && <WalkMap route={draft.route ?? []} live={!!draft.startedAt} />}
               </>
             )}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <p className="gym-subtitle">Active time</p>
+                <strong>{formatActivityTime(elapsed)}</strong>
+              </div>
+              <div>
+                <p className="gym-subtitle">
+                  {draft.native && draft.sensor !== "motion" ? "Sensor steps" : "Estimated steps"}
+                </p>
+                <strong>{draft.steps ?? "—"}</strong>
+              </div>
+              <div>
+                <p className="gym-subtitle">{draft.mode === "outdoor" ? "GPS distance" : "Distance"}</p>
+                <strong>{draft.mode === "indoor" ? "Enter at finish" : formatDistance(draft.metres)}</strong>
+              </div>
+            </div>
+            <p>{draft.sport==="Run" || draft.sport==="Trail run" ? "Average pace "+formatPace(elapsed,draft.metres) : "Average speed "+(elapsed && draft.metres!=null?(draft.metres*3600/elapsed).toFixed(1)+" km/h":"—")}</p>
             <fieldset disabled={recorder.busy} className="flex flex-wrap gap-2">
               {!draft.ended &&
                 (draft.startedAt ? (
@@ -388,13 +344,14 @@ function Activity({ userId }: { userId: string }) {
                   </button>
                 ))}
               <button className="gym-primary" onClick={() => void finish()}>
-                {draft.ended ? "Review walk" : "Finish walk"}
+                {draft.ended ? "Review activity" : "Finish activity"}
               </button>
               <button
                 className="gym-secondary"
                 onClick={() => {
                   if (window.confirm("Discard this unfinished walk?")) {
                     void recorder.clear();
+                    setPreview(null);
                     setManual(null);
                   }
                 }}
@@ -405,8 +362,9 @@ function Activity({ userId }: { userId: string }) {
           </>
         ) : (
           <>
+            {mode==="outdoor" && <RecorderPreview/>}
             <label className="gym-field">
-              Walking mode
+              Recording mode
               <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
                 <option value="outdoor">Outdoor · GPS</option>
                 <option value="indoor">Indoor · steps and manual distance</option>
@@ -415,17 +373,18 @@ function Activity({ userId }: { userId: string }) {
             <button
               disabled={recorder.busy}
               className="gym-primary"
-              onClick={() => void recorder.start(mode)}
+              onClick={() => void recorder.start(mode,preview ?? "Walk")}
             >
-              Begin walking
-            </button>
+              Start {preview?.toLowerCase()}
+            </button> <button className="gym-secondary" onClick={()=>setPreview(null)}>Back to sports</button>
           </>
         )}
-      </section>
+      </section>}
       {manual && (
         <section id="walk-editor" className="gym-card space-y-4 scroll-mt-24">
-          <h2>{manual.scope === "daily" ? "Daily totals" : "Save walking activity"}</h2>
+          <h2>{manual.scope === "daily" ? "Daily totals" : "Save activity"}</h2>
           <form className="space-y-3" onSubmit={saveRecord}>
+            {manual.scope==="walk" && <label className="gym-field">Sport<select aria-label="Sport" value={manual.walk_details?.sport??"Walk"} onChange={e=>setManual({...manual,walk_details:{...manual.walk_details,sport:e.target.value as Sport}})}>{sports.map(s=><option key={s}>{s}</option>)}</select></label>}
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="gym-field">
                 Activity date
@@ -475,7 +434,7 @@ function Activity({ userId }: { userId: string }) {
               </label>
               {manual.scope === "walk" && (
                 <label className="gym-field">
-                  Walking minutes
+                  Activity minutes
                   <input
                     type="number"
                     min="0"
@@ -520,7 +479,7 @@ function Activity({ userId }: { userId: string }) {
             )}
             {manual.scope === "walk" && (
               <label className="gym-field">
-                Walk title
+                Activity title
                 <input
                   maxLength={80}
                   value={manual.walk_details?.title ?? ""}
@@ -536,6 +495,9 @@ function Activity({ userId }: { userId: string }) {
                 Save private route on this device
               </label>
             )}
+            {draft?.id===manual.id && keepRoute && !!draft.route?.length && <label className="flex gap-2">
+              <input type="checkbox" checked={syncRoute} onChange={e=>setSyncRoute(e.target.checked)}/>Sync private route to my account
+            </label>}
             <label className="gym-field">
               Notes
               <textarea
@@ -555,80 +517,16 @@ function Activity({ userId }: { userId: string }) {
           </form>
         </section>
       )}
-      <section className="gym-card space-y-3">
-        <h2>Activity goals</h2>
-        <form
-          key={JSON.stringify(activity.goals)}
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const data = new FormData(event.currentTarget);
-            activity.saveGoals({
-              steps: Number(data.get("steps")),
-              distance_m: Math.round(Number(data.get("distance")) * 1000),
-            });
-          }}
-        >
-          <label className="gym-field">
-            Daily step goal
-            <input
-              name="steps"
-              type="number"
-              min="1"
-              max="200000"
-              required
-              defaultValue={activity.goals.steps}
-            />
-          </label>
-          <label className="gym-field">
-            Distance goal (km)
-            <input
-              name="distance"
-              type="number"
-              min="0.001"
-              max="500"
-              step="0.001"
-              required
-              defaultValue={activity.goals.distance_m / 1000}
-            />
-          </label>
-          <button className="gym-primary">Save goals</button>
-        </form>
-      </section>
-      <section className="gym-card space-y-3">
-        <h2>Last seven days</h2>
-        <div className="gym-activity-trend">
-          {days.map((day) => (
-            <div key={day.key}>
-              <span>{day.steps?.toLocaleString() ?? "—"}</span>
-              <i
-                style={{
-                  height:
-                    Math.max(
-                      3,
-                      Math.min(
-                        100,
-                        ((day.steps ?? 0) /
-                          Math.max(activity.goals.steps, ...days.map((d) => d.steps ?? 0))) *
-                          100,
-                      ),
-                    ) + "%",
-                }}
-              />
-              <span>{day.label}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="gym-card space-y-3">
-        <div className="flex gap-2 flex-wrap justify-between items-center">
-          <h2>Activity history</h2>
+      {!draft && !preview && !manual && <section className="gym-card space-y-3">
+        <div className="flex gap-2 flex-wrap justify-between items-center"><h2>{historyOpen?"Activity history":"Recent activities"}</h2><button className="gym-secondary" onClick={()=>setHistoryOpen(!historyOpen)}>{historyOpen?"Show recent":"View history"}</button></div>
+        {historyOpen && <><div className="flex gap-2 flex-wrap justify-between items-center">
+
           <label className="gym-field">
             Period
             <select value={period} onChange={(e) => setPeriod(e.target.value)}>
               <option value="week">Last 7 days</option>
               <option value="month">This month</option>
-              <option value="year">This year</option>
+              <option value="year">This year</option><option value="all">All time</option>
             </select>
           </label>
         </div>
@@ -637,23 +535,24 @@ function Activity({ userId }: { userId: string }) {
           {formatActivityTime(rangeTotals.duration)}
         </p>
         <p>
-          {walks.length} saved walks{longest ? " · Longest walk " + formatDistance(longest.distance_m) : ""}
+          {walks.length} saved activities{longest ? " · Longest activity " + formatDistance(longest.distance_m) : ""}
         </p>
         {period === "week" && (
           <WalkStory
-            title="My walking week"
+            title="My activity week"
             date={date}
             metrics={[
-              ["Walks", String(walks.length)],
+              ["Activities", String(walks.length)],
               ["Distance", formatDistance(rangeTotals.distance)],
               ["Steps", rangeTotals.steps?.toLocaleString() ?? "—"],
               ["Active time", formatActivityTime(rangeTotals.duration)],
             ]}
           />
         )}
-        {filtered.length ? (
+        </>}
+        {(historyOpen?walks:activity.records.filter(r=>r.scope==="walk")).length ? (
           <div className="space-y-2">
-            {filtered.map((row) => (
+            {(historyOpen?walks:activity.records.filter(r=>r.scope==="walk").slice(0,3)).map((row) => (
               <article
                 className="rounded-lg border border-current/15 p-3 flex flex-wrap justify-between gap-2"
                 key={row.id}
@@ -661,7 +560,7 @@ function Activity({ userId }: { userId: string }) {
                 <div>
                   <strong>
                     {row.activity_date} ·{" "}
-                    {row.scope === "daily" ? "Daily total" : row.walk_details?.title || row.mode + " walk"}
+                    {row.scope === "daily" ? "Daily total" : row.walk_details?.title || row.walk_details?.sport || "Walk"}
                   </strong>
                   <p className="gym-subtitle">
                     {row.steps ?? "—"} steps · {formatDistance(row.distance_m)} ·{" "}
@@ -675,7 +574,7 @@ function Activity({ userId }: { userId: string }) {
                 <div className="flex flex-wrap gap-2">
                   {row.scope === "walk" && (
                     <button className="gym-secondary" onClick={() => selectWalk(row.id)}>
-                      Walk details
+                      Activity details
                     </button>
                   )}
                   <button className="gym-secondary" onClick={() => editRecord(row)}>
@@ -700,7 +599,7 @@ function Activity({ userId }: { userId: string }) {
         ) : (
           <p className="gym-subtitle">No activity logged for this period.</p>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

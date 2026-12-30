@@ -1,11 +1,13 @@
 "use client";
 
+import { apiFetch } from "@/lib/api-fetch";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
 import { useAccountProfile } from "@/components/AccountProfile";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
+import DailyMovement from "./DailyMovement";
 import GymAttendance from "@/components/GymAttendance";
 import GoalPicker from "@/components/GoalPicker";
 import { activityLabels, avatarBucket, fitnessSchema, readLegacyNutrition, type FitnessProfile } from "@/lib/fitness-profile";
@@ -41,7 +43,7 @@ async function resizePhoto(file: File) {
   }
 }
 
-type Section = "Account" | "Body details" | "Goals & activity";
+type Section = "Daily movement" | "Account" | "Body details" | "Goals & activity";
 
 export default function ProfileCard({ onClose, onSignOut,onClearDevice,onDeleted }: { onClose: () => void; onSignOut: () => Promise<void>; onClearDevice:()=>Promise<void>; onDeleted:()=>Promise<void> }) {
   const session = useSession();
@@ -69,7 +71,7 @@ export default function ProfileCard({ onClose, onSignOut,onClearDevice,onDeleted
 
   useEffect(()=>{
     const controller = new AbortController();
-    void fetch("/api/account/delete",{cache:"no-store",signal:controller.signal})
+    void apiFetch("/api/account/delete",{cache:"no-store",signal:controller.signal})
       .then(response=>response.ok ? response.json() : null)
       .then(data=>setDeletionAvailable(data?.enabled===true)).catch(()=>undefined);
     return ()=>controller.abort();
@@ -80,7 +82,7 @@ export default function ProfileCard({ onClose, onSignOut,onClearDevice,onDeleted
     if (!session || busy || !deletionAvailable || deletionConfirmation!=="DELETE") return;
     setBusy(true);setSaved("");setError("");
     try {
-      const response=await fetch("/api/account/delete",{
+      const response=await apiFetch("/api/account/delete",{
         method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
         body:JSON.stringify({password:deletionPassword,confirmation:deletionConfirmation}),
       });
@@ -197,14 +199,15 @@ export default function ProfileCard({ onClose, onSignOut,onClearDevice,onDeleted
         <button type="button" className="gym-secondary" aria-label="Close profile" disabled={busy} onClick={onClose}>×</button>
       </header>
       <nav className="gym-profile-tabs" aria-label="Profile sections">
-        {(["Account","Body details","Goals & activity"] as const).map(item=><button type="button" className={section===item?"gym-primary":"gym-secondary"} aria-pressed={section===item} key={item} onClick={()=>setSection(item)}>{item}</button>)}
+        {(["Account","Daily movement","Body details","Goals & activity"] as const).map(item=><button type="button" className={section===item?"gym-primary":"gym-secondary"} aria-pressed={section===item} key={item} onClick={()=>setSection(item)}>{item}</button>)}
       </nav>
       {loadError && <div className="gym-error" role="alert">{loadError} <button type="button" className="gym-secondary" onClick={()=>void reload()}>Retry</button></div>}
       {profileChanged && <div className="gym-error" role="alert">A newer profile is available. <button type="button" className="gym-secondary" onClick={loadDraft}>Reload saved details</button></div>}
       {error && <p className="gym-error" role="alert">{error}</p>}
       {saved && <p className="gym-subtitle" role="status">{saved}</p>}
       {!profile && !loadError && <p role="status">Loading profile…</p>}
-      {profile && <form onSubmit={submit} className="gym-profile-form">
+      {section==="Daily movement" && user && <DailyMovement key={user.id} userId={user.id}/>}
+      {section!=="Daily movement" && profile && <form onSubmit={submit} className="gym-profile-form">
         {section==="Account" && <>
           <div className="gym-profile-identity">
             <span className="gym-profile-avatar" aria-hidden="true">{photoUrl ? <AvatarPhoto src={photoUrl}/> : (name||user?.email||"A")[0].toUpperCase()}</span>

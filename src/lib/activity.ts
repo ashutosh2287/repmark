@@ -45,7 +45,7 @@ export function distanceBetween(a:LocationSample,b:LocationSample) {
   const h=Math.sin(dLat/2)**2+Math.cos(radians(a.latitude))*Math.cos(radians(b.latitude))*Math.sin(dLon/2)**2;
   return 6371000*2*Math.asin(Math.sqrt(Math.min(1,h)));
 }
-export function acceptLocation(previous:LocationSample|null,next:LocationSample) {
+export function acceptLocation(previous:LocationSample|null,next:LocationSample,maxSpeed=4.5) {
   if(!Number.isFinite(next.latitude)||Math.abs(next.latitude)>90||!Number.isFinite(next.longitude)||Math.abs(next.longitude)>180||!Number.isFinite(next.timestamp)||!Number.isFinite(next.accuracy)||next.accuracy<0||next.accuracy>35)return {sample:previous,metres:0};
   if(!previous)return {sample:next,metres:0};
   const seconds=(next.timestamp-previous.timestamp)/1000;
@@ -53,7 +53,7 @@ export function acceptLocation(previous:LocationSample|null,next:LocationSample)
   if(seconds>30)return {sample:next,metres:0};
   const metres=distanceBetween(previous,next);
   if(metres<Math.max(4,Math.min(previous.accuracy,next.accuracy)*.45))return {sample:previous,metres:0};
-  if(metres/seconds>4.5)return {sample:next,metres:0};
+  if(metres/seconds>maxSpeed)return {sample:next,metres:0};
   return {sample:next,metres};
 }
 

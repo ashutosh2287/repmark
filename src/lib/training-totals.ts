@@ -45,7 +45,7 @@ export function trainingTotals(workouts:Workout[]) {
       seenParts.add(part);seenExercises.add(key);
       for(const set of done) for(const counts of [total,p,e]){
         if(set.warmup){counts.warmups++;continue;}
-        counts.sets++;
+        if(!set.drop) counts.sets++;
         if(tracksTime(ex.mode)) counts.seconds+=set.seconds??0;
         else counts.reps+=set.reps??0;
       }

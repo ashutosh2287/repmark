@@ -1,3 +1,14 @@
+export function replaceWorkspaceRoute(path: "/signin" | "/dashboard") {
+  window.location.replace(process.env.NEXT_PUBLIC_REPMARK_NATIVE === "1" ? "#" + path : path);
+}
+
+export function authReturnUrl() {
+  const origin = process.env.NEXT_PUBLIC_REPMARK_NATIVE === "1"
+    ? process.env.NEXT_PUBLIC_REPMARK_WEB_ORIGIN
+    : window.location.origin;
+  return origin + "/signin";
+}
+
 // The cookie is only a navigation hint for middleware. Supabase's session
 // remains the source of identity and every private API verifies its token.
 export function setNavigationHint(active:boolean) {

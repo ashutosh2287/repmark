@@ -22,7 +22,7 @@ export function workoutDuration(workout: Workout) {
 
 export function repeatSet(set: WorkoutSet): WorkoutSet {
   return { id: crypto.randomUUID(), reps: set.reps, seconds: set.seconds, loadKg: set.loadKg,
-    side: set.side, warmup: set.warmup, done: false };
+    dropGroup:set.dropGroup, drop:set.drop, round:set.round, side: set.side, warmup: set.warmup, done: false };
 }
 
 export function exerciseTimes(exercise: WorkoutExercise) {
@@ -38,7 +38,7 @@ export function exerciseTimes(exercise: WorkoutExercise) {
     if (previous?.endMs === undefined) continue;
     const gap = Math.max(0, set.startMs - previous.endMs);
     full += gap;
-    if (!previous.warmup && !set.warmup) {
+    if (!previous.warmup && !set.warmup && !set.drop && !(set.round && set.round===previous.round)) {
       rests.set(set.id, gap);
       rest += gap;
     }

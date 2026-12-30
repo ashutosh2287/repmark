@@ -135,7 +135,7 @@ try{
         await page.close();await offline.setOffline(true);
         page=await offline.newPage();await page.goto(base+"/activity");
         await page.getByRole("button",{name:"Log manually",exact:true}).click();
-        await page.getByLabel("Walk title").fill("Offline walk fixture");
+        await page.getByLabel("Activity title").fill("Offline walk fixture");
         await page.getByLabel("Distance (km)",{exact:true}).fill("1.25");
         await page.getByRole("button",{name:"Save activity"}).click();
         await page.getByRole("heading",{name:"Offline walk fixture"}).waitFor();

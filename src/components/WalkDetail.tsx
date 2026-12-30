@@ -31,7 +31,7 @@ export default function WalkDetail({
   const [finding, setFinding] = useState("");
   const [message, setMessage] = useState("");
   const other = others.find((r) => r.id === compare);
-  const title = d?.title || record.mode + " walk";
+  const title = d?.title || d?.sport || "Walk";
   const metrics: [string, string][] = [
     ["Distance", formatDistance(record.distance_m)],
     ["Active time", formatActivityTime(record.duration_ms)],
@@ -72,7 +72,7 @@ export default function WalkDetail({
       </button>
       <header>
         <p className="gym-subtitle">
-          {record.activity_date} · {record.mode}
+          {record.activity_date} · {d?.sport ?? "Walk"} · {record.mode}
         </p>
         <h1 className="gym-title">{title}</h1>
       </header>
@@ -103,7 +103,7 @@ export default function WalkDetail({
       )}
       {record.notes && <p>{record.notes}</p>}
       <button className="gym-secondary" onClick={edit}>
-        Edit walk
+        Edit activity
       </button>
       {record.mode === "outdoor" && (
         <>
@@ -155,12 +155,12 @@ export default function WalkDetail({
       {!!others.length && (
         <>
           <label className="gym-field">
-            Compare walks
+            Compare activities
             <select value={compare} onChange={(e) => setCompare(e.target.value)}>
-              <option value="">Choose another walk</option>
+              <option value="">Choose another activity</option>
               {others.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.activity_date} · {r.walk_details?.title || r.mode + " walk"} ·{" "}
+                  {r.activity_date} · {r.walk_details?.title || r.walk_details?.sport || "Walk"} ·{" "}
                   {formatDistance(r.distance_m)}
                 </option>
               ))}

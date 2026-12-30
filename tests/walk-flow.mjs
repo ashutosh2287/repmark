@@ -34,12 +34,14 @@ export async function verifyWalkFlow(page) {
       },
     });
   });
-  await page.getByRole("button", { name: "Begin walking" }).click();
+  await page.getByRole("button", { name: "Start run" }).click();
   await page.getByRole("img", { name: /Live walking route/ }).waitFor();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
-  await page.getByRole("button", { name: "Finish walk" }).click();
-  await page.getByLabel("Walk title").fill("Fixture riverside walk");
+  await page.getByRole("button", { name: "Finish activity" }).click();
+  assert.equal(await page.getByLabel("Sport",{exact:true}).inputValue(),"Run");
+  await page.getByLabel("Sport",{exact:true}).selectOption("Hike");
+  await page.getByLabel("Activity title").fill("Fixture riverside walk");
   await page.getByRole("button", { name: "Save activity" }).click();
   await page.getByRole("heading", { name: "Fixture riverside walk" }).waitFor();
   await page.getByRole("img", { name: /Recorded walking route/ }).waitFor();
@@ -47,6 +49,7 @@ export async function verifyWalkFlow(page) {
   await page.getByRole("button", { name: "Create stats story" }).click();
   await page.waitForFunction(() => !document.body.innerText.includes("pending sync"));
   assert.ok(stored.size === 1);
+  assert.equal([...stored.values()][0].walk_details.sport,"Hike");
   assert.doesNotMatch(JSON.stringify([...stored.values()]), /"latitude"|"longitude"/);
   assert.equal(await page.getByLabel("Include route outline").isChecked(), false);
   const download = page.waitForEvent("download");

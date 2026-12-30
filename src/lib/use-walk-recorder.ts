@@ -1,17 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { appendFix, type Draft } from "./walk";
+import { appendFix, walkDevice, footSport, type Sport, type Draft, type RoutePoint } from "./walk";
 import { localDate } from "./workout-log";
 
 export function useWalkRecorder(user: string) {
-  const key = "repmark-activity-draft:" + user;
+  const device = walkDevice,
+    key = "repmark-activity-draft:" + user;
   const current = useRef<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(true);
   const [now, setNow] = useState(Date.now);
   const cleanup = useRef<() => void>(() => {});
+  const cursor = useRef({ id: "", offset: 0, leg: -1, route: [] as RoutePoint[], metres: 0 });
+  const serial = useRef<Promise<unknown>>(Promise.resolve());
   const mounted = useRef(true);
   const locked = useRef(false);
   const update = useCallback((next: Draft | null) => {
@@ -56,26 +59,83 @@ export function useWalkRecorder(user: string) {
     }
   }, [persist, update]);
 
+  const refresh = useCallback(() => {
+    const read = async () => {
+      if (!device || !mounted.current) return;
+      let more: boolean;
+      do {
+        const prev = cursor.current;
+        const { walk } = await device.state({ user, id: prev.id, offset: prev.offset });
+        if (!mounted.current) return;
+        if (!walk) {
+          if (current.current?.native) update(null);
+          cursor.current = { id: "", offset: 0, leg: -1, route: [], metres: 0 };
+          return;
+        }
+        if (walk.id !== prev.id) cursor.current = { id: walk.id, offset: 0, leg: -1, route: [], metres: 0 };
+        const data = cursor.current;
+        for (const fix of walk.fixes) {
+          const segment = (data.route.at(-1)?.segment ?? 0) + (fix.leg !== data.leg ? 1 : 0);
+          const result = appendFix(data.route, fix, segment, walk.sport);
+          data.route = result.route;
+          data.metres += result.metres;
+          data.leg = fix.leg;
+        }
+        data.offset = walk.offset;
+        more = walk.fixes.length === 512;
+        update({
+          id: walk.id,
+          mode: walk.mode,
+          sport: walk.sport ?? "Walk",
+          date: walk.date,
+          timeZone: walk.timeZone,
+          native: true,
+          began: walk.began,
+          ended: walk.ended,
+          elapsed: walk.activeMs,
+          startedAt: walk.status === "running" ? Date.now() : null,
+          steps: footSport(walk.sport) ? walk.steps : null,
+          sensor: walk.priorSteps ? "motion" : walk.sensor,
+          route: data.route,
+          metres:
+            data.route.length || walk.priorMetres != null ? data.metres + (walk.priorMetres ?? 0) : null,
+        });
+        setStatus(walk.message);
+      } while (more);
+    };
+    const task = serial.current.then(read, read);
+    serial.current = task.catch(() => {});
+    return task;
+  }, [device, user, update]);
+
   useEffect(() => {
     mounted.current = true;
     try {
       const saved = JSON.parse(localStorage.getItem(key) ?? "null");
       if (saved) update({ ...saved, startedAt: null });
     } catch {}
-    setBusy(false);
+    const read = () =>
+      refresh().catch(() => {
+        if (mounted.current) setStatus("Could not read the Android recorder. Reopen Activity to retry.");
+      });
+    void read().finally(() => {
+      if (mounted.current) setBusy(false);
+    });
     const hide = () => {
-      if (current.current?.startedAt) {
+      if (!current.current?.native && current.current?.startedAt) {
         pauseBrowser();
         setStatus("Walk paused. Keep the page visible while recording.");
       }
     };
     const visibility = () => {
       if (document.hidden) hide();
+      else void read();
     };
     const tick = window.setInterval(() => {
       if (document.hidden) return;
       if (current.current?.startedAt) setNow(Date.now());
-      if (current.current?.startedAt) persist(current.current);
+      if (device && !locked.current && current.current?.native && !current.current.ended) void read();
+      if (current.current?.startedAt && !current.current.native) persist(current.current);
     }, 2000);
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide);
@@ -84,9 +144,9 @@ export function useWalkRecorder(user: string) {
       clearInterval(tick);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", hide);
-      pauseBrowser();
+      if (!current.current?.native) pauseBrowser();
     };
-  }, [key, pauseBrowser, persist, update]);
+  }, [device, key, pauseBrowser, persist, refresh, update]);
 
   async function act<T>(work: () => Promise<T>) {
     if (locked.current) return;
@@ -101,7 +161,7 @@ export function useWalkRecorder(user: string) {
       if (mounted.current) setBusy(false);
     }
   }
-  async function start(mode: Draft["mode"]) {
+  async function start(mode: Draft["mode"], sport: Sport = "Walk") {
     return act(async () => {
       const previous = current.current;
       if (previous?.startedAt || previous?.ended) return;
@@ -109,6 +169,7 @@ export function useWalkRecorder(user: string) {
         id: crypto.randomUUID(),
         date: localDate(),
         mode,
+        sport,
         steps: null,
         metres: null,
         elapsed: 0,
@@ -116,6 +177,24 @@ export function useWalkRecorder(user: string) {
         began: Date.now(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       };
+      if (device) {
+        const legacy = previous && !previous.native;
+        await device.start({
+          user,
+          id: value.id,
+          date: value.date,
+          mode: value.mode,
+          sport: value.sport,
+          timeZone: value.timeZone,
+          priorActiveMs: legacy ? previous.elapsed : undefined,
+          priorSteps: legacy ? (previous.steps ?? undefined) : undefined,
+          priorMetres: legacy ? (previous.metres ?? undefined) : undefined,
+        });
+        // Only retire the old browser draft after Android has journaled the same walk.
+        if (legacy) persist(null);
+        await refresh();
+        return;
+      }
       const running = { ...value, startedAt: Date.now(), segment: (value.route?.at(-1)?.segment ?? 0) + 1 };
       update(running);
       persist(running);
@@ -133,7 +212,7 @@ export function useWalkRecorder(user: string) {
       let motionAllowed = false;
       try {
         motionAllowed =
-          !!sensor && (!sensor.requestPermission || (await sensor.requestPermission()) === "granted");
+          footSport(value.sport) && !!sensor && (!sensor.requestPermission || (await sensor.requestPermission()) === "granted");
       } catch {}
       if (current.current?.startedAt !== running.startedAt || !mounted.current) return;
       if (motionAllowed) {
@@ -171,7 +250,7 @@ export function useWalkRecorder(user: string) {
             };
             if (fix.timestamp < running.startedAt) return;
             const before = d.route ?? [];
-            const result = appendFix(before, fix, d.segment ?? 1);
+            const result = appendFix(before, fix, d.segment ?? 1, d.sport);
             if (result.route !== before) {
               update({
                 ...d,
@@ -190,22 +269,33 @@ export function useWalkRecorder(user: string) {
   }
   async function pause() {
     return act(async () => {
-      pauseBrowser();
+      const d = current.current;
+      if (d?.native && device) {
+        await device.command({ user, id: d.id, action: "pause" });
+        await refresh();
+      } else pauseBrowser();
     });
   }
   async function finish() {
     return act(async () => {
       const d = current.current;
       if (!d) return;
-      pauseBrowser();
-      const done = { ...current.current!, ended: d.ended ?? Date.now() };
-      update(done);
-      persist(done);
+      if (d.native && device) {
+        if (!d.ended) await device.command({ user, id: d.id, action: "finish" });
+        await refresh();
+      } else {
+        pauseBrowser();
+        const done = { ...current.current!, ended: d.ended ?? Date.now() };
+        update(done);
+        persist(done);
+      }
       return current.current;
     });
   }
   async function clear() {
     return act(async () => {
+      const d = current.current;
+      if (d?.native && device) await device.command({ user, id: d.id, action: "clear" });
       cleanup.current();
       update(null);
       persist(null);
@@ -220,6 +310,7 @@ export function useWalkRecorder(user: string) {
     pause,
     finish,
     clear,
+    native: !!device,
     elapsed: (draft?.elapsed ?? 0) + (draft?.startedAt ? Math.max(0, now - draft.startedAt) : 0),
   };
 }

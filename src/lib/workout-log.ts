@@ -12,6 +12,9 @@ const setSchema = z.object({
   startMs: z.number().int().nonnegative().optional(),
   endMs: z.number().int().nonnegative().optional(),
   previousSet: z.uuid().optional(),
+  dropGroup: z.uuid().optional(),
+  drop: z.literal(true).optional(),
+  round: z.uuid().optional(),
   warmup: z.literal(true).optional(),
   side: z.enum(["left", "right"]).optional(),
 });
