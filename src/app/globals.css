@@ -271,7 +271,7 @@ input:focus, textarea:focus, select:focus {
     .gym-main, .gym-main-wide { margin-left: 0; transition: none; }
     .gym-content { padding: 24px 16px 100px; }
     .gym-mobile-nav { display: flex; position: fixed; bottom: 0; inset-inline: 0; z-index: 30; background: #18191d; border-top: 1px solid #32343a; padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
-    .gym-mobile-nav a { flex: 1; display: grid; justify-items: center; text-align: center; gap: 3px; font-size: 10px; color: #a1a1aa; }
+    .gym-mobile-nav a { flex: 1; min-width: 0; display: grid; justify-items: center; text-align: center; gap: 3px; font-size: clamp(8px, 2.6vw, 11px); color: #a1a1aa; }
     .gym-mobile-nav a span:first-child { font-size: 22px; line-height: 1.2; }
     .gym-mobile-nav a.active { color: #fb923c; }
   }
