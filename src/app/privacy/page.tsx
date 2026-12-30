@@ -14,7 +14,8 @@ export default function PrivacyPage(){
     <section className="gym-card space-y-3"><h2>Information on this device</h2>
       <p>Repmark stores unfinished workouts, pending changes, recovered workout edits, favorites, nutrition preferences, meal check-offs, saved Coach chats and personal Form Trainer calibration and history in your browser. Some of these records are device-specific.</p>
       <p>Form Trainer uses your camera after you grant permission. The standard tracking flow processes pose measurements in the browser and can save session totals to your account. Optional development data collection exports consented measurements separately.</p>
-      <p>Walking tracking uses location and motion only during a walk after permission. Repmark saves step and distance totals and local walk drafts. Raw location coordinates are processed for distance and are discarded rather than saved as routes.</p>
+      <p>Outdoor walks record a GPS route on this device after you allow location access. In the web app, tracking pauses when the page is hidden.</p>
+      <p>During review you can keep the route on this device. Choose “Sync route to my account” on a saved walk to include its coordinates in private account synchronization. Loading the street map requests tiles for the displayed area from OpenStreetMap. Activity JSON and stats stories omit the route by default. You can include a route outline in a story before sharing it.</p>
     </section>
     <section className="gym-card space-y-3"><h2>Services used</h2>
       <p>Vercel hosts the website. Supabase provides authentication, database and private photo storage. When you use the hosted AI Coach, your conversation and training preferences are sent through Repmark to Groq to generate a response. Avoid entering private information in the chat unless it is necessary.</p>

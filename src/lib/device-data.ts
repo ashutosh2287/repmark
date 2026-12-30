@@ -7,7 +7,7 @@ export function isAccountStorageKey(key:string,userId:string) {
     "ai-gym:nutrition-profile:"+userId,"ai-gym:form-intelligence:"+userId,
     "ai-gym:coach:"+userId,"ai-gym:coach:"+userId+":profile",
   ];
-  return exact.includes(key) || key.startsWith("ai-gym:nutrition:"+userId+":");
+  return exact.includes(key) || key.startsWith("ai-gym:nutrition:"+userId+":") || key.startsWith("repmark-route:"+userId+":");
 }
 
 export async function clearAccountDeviceData(userId:string) {

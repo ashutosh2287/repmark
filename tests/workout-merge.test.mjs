@@ -15,6 +15,36 @@ test("independent fields merge in either order",()=>{
   const before=base(), reps=change(before,{reps:11}), weight=change(before,{loadKg:30});
   for(const [first,second] of [[reps,weight],[weight,reps]])assert.deepEqual(set(mergeWorkoutChange(before,second,first)),{id:"set",reps:11,loadKg:30,done:false});
 });
+
+const {appendFix,routeStats}=require("../src/lib/walk.ts");
+const {similarRoute,mapFrame}=require("../src/lib/walk-map.ts");
+test("walking splits interpolate kilometre boundaries and exclude paused and missing intervals",()=>{
+  const p=(m,t)=>({latitude:0,longitude:m/111194.926645,accuracy:3,timestamp:t});
+  let route=[];
+  for(let i=0;i<=120;i++)route=appendFix(route,p(i*10,1000+i*5000),1).route;
+  const initial=routeStats(route);
+  assert.ok(Math.abs(initial.metres-1200)<.1);
+  assert.equal(initial.splits.length,2);
+  assert.ok(Math.abs(initial.splits[0].ms-500000)<2);
+  assert.equal(initial.splits[1].metres,200);
+  route=appendFix(route,p(5000,900000),2).route;
+  route=appendFix(route,p(8000,901000),2).route;
+  const bad=appendFix(route,{...p(8010,902000),accuracy:200},3);
+  assert.deepEqual(routeStats(bad.route),initial);
+  assert.equal(route.at(-1).segment,3);
+  assert.equal(mapFrame(route,480,260).path.split("M").length-1,3);
+  assert.equal(similarRoute(route.slice(0,121),route.slice(0,121).reverse()),true);
+  assert.equal(similarRoute(route,route),false);
+  assert.equal(similarRoute(route.slice(0,121),route.slice(0,121).map(p=>({...p,latitude:1}))),false);
+});
+test("route rejects invalid fixes and frames a dateline crossing locally",()=>{
+  const base={latitude:0,longitude:179.999,accuracy:5,timestamp:2000};
+  assert.equal(appendFix([],{...base,latitude:NaN},0).route.length,0);
+  assert.equal(appendFix([],{...base,accuracy:-1},0).route.length,0);
+  const frame=mapFrame([{...base,segment:0},{...base,longitude:-179.999,segment:0}],480,260);
+  assert.ok(frame.background.length>0 && frame.background.length<16);
+  assert.ok(frame.points.every(p=>p.x>=0&&p.x<=480));
+});
 test("same-field conflict requires a recovery decision",()=>{
   const before=base();
   assert.throws(()=>mergeWorkoutChange(before,change(before,{reps:11}),change(before,{reps:12})),WorkoutConflict);
@@ -124,9 +154,9 @@ test("10,000 compact summaries match the full-history totals without carrying se
 
 test("device cleanup recognizes only this account's workout and preference keys",()=>{
   const owner="user-a";
-  for(const key of ["repmark-attendance:user-a","ai-gym:nutrition:user-a:2026-12-28:[]","ai-gym:coach:user-a:profile"])
+  for(const key of ["repmark-attendance:user-a","ai-gym:nutrition:user-a:2026-12-28:[]","ai-gym:coach:user-a:profile","repmark-route:user-a:walk"])
     assert.equal(isAccountStorageKey(key,owner),true);
-  for(const key of ["repmark-attendance:user-b","ai-gym:nutrition:user-aa:2026-12-28:[]","repmark-theme","sb-127-auth-token"])
+  for(const key of ["repmark-attendance:user-b","ai-gym:nutrition:user-aa:2026-12-28:[]","repmark-theme","sb-127-auth-token","repmark-route:user-b:walk"])
     assert.equal(isAccountStorageKey(key,owner),false);
 });
 

@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { readFile } from "node:fs/promises";
 import { randomUUID as id } from "node:crypto";
 import { chromium } from "playwright";
+import { verifyWalkFlow } from "./walk-flow.mjs";
 
 const listener=createServer();
 await new Promise((resolve,reject)=>{listener.once("error",reject);listener.listen(0,"127.0.0.1",resolve);});
@@ -12,7 +13,7 @@ await new Promise(resolve=>listener.close(resolve));
 const base="http://127.0.0.1:"+port;
 const production=process.env.REPMARK_TEST_PRODUCTION==="1";
 const server=spawn(process.execPath,["node_modules/next/dist/bin/next",production?"start":"dev","--hostname","127.0.0.1","--port",String(port)],{
-  env:{...process.env,NEXT_PUBLIC_SUPABASE_URL:"http://127.0.0.1:50998",NEXT_PUBLIC_SUPABASE_ANON_KEY:"test-placeholder",GROQ_API_KEY:"",REPMARK_BUILD_DIR:production?".next":".next-regression",NEXT_TELEMETRY_DISABLED:"1"},stdio:"inherit"
+  env:{...process.env,NEXT_PUBLIC_SUPABASE_URL:"http://127.0.0.1:50998",NEXT_PUBLIC_SUPABASE_ANON_KEY:"test-placeholder",GROQ_API_KEY:"",REPMARK_BUILD_DIR:production?(process.env.REPMARK_BUILD_DIR||".next"):".next-regression",NEXT_TELEMETRY_DISABLED:"1"},stdio:"inherit"
 });
 let browser;
 async function waitForServer(){
@@ -21,6 +22,17 @@ async function waitForServer(){
     await new Promise(resolve=>setTimeout(resolve,500));
   }
   throw Error("Isolated test server did not start.");
+}
+async function waitForOfflineShell(page,cacheName) {
+  await page.evaluate(async name=>{
+    await navigator.serviceWorker.ready;
+    const cache=await caches.open(name);
+    for(let attempt=0;attempt<150;attempt++){
+      if(navigator.serviceWorker.controller?.state==="activated" && await cache.match(location.href))return;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    throw Error("The page did not finish caching for offline use.");
+  },cacheName);
 }
 async function fixture(){
   const user={id:id(),aud:"authenticated",role:"authenticated",email:"fixture@example.test",app_metadata:{},user_metadata:{}};
@@ -110,6 +122,30 @@ async function fixture(){
 try{
   await waitForServer();
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROME_PATH||undefined});
+  {
+    const {c,a,device}=await fixture();
+    try {await a.goto(base+"/activity");await verifyWalkFlow(a);}
+    finally {await c.close();}
+    if(production){
+      const offline=await device({offlineReady:true});
+      try{
+        let page=await offline.newPage();
+        await page.goto(base+"/activity");
+        await waitForOfflineShell(page,"repmark-activity-shell-v1");
+        await page.close();await offline.setOffline(true);
+        page=await offline.newPage();await page.goto(base+"/activity");
+        await page.getByRole("button",{name:"Log manually",exact:true}).click();
+        await page.getByLabel("Walk title").fill("Offline walk fixture");
+        await page.getByLabel("Distance (km)",{exact:true}).fill("1.25");
+        await page.getByRole("button",{name:"Save activity"}).click();
+        await page.getByRole("heading",{name:"Offline walk fixture"}).waitFor();
+        const detailUrl=page.url();
+        await page.close();page=await offline.newPage();await page.goto(detailUrl);
+        await page.getByRole("heading",{name:"Offline walk fixture"}).waitFor();
+        console.log("PASS cached PWA offline walk creation and cold reopening of saved details");
+      }finally{await offline.close();}
+    }
+  }
   {
     const publicPage=await browser.newPage({serviceWorkers:"block"});
     try {
@@ -273,7 +309,7 @@ try{
       await page.getByRole("option",{name:"Bench press",exact:true}).click();
       await page.getByRole("button",{name:"Add exercise",exact:true}).click();
       await page.getByLabel("Reps",{exact:true}).fill("11");
-      await page.waitForFunction(async()=>!!await (await caches.open("repmark-workout-shell-v1")).match(location.origin+"/workouts"));
+      await waitForOfflineShell(page,"repmark-workout-shell-v1");
       await page.close();
       await offline.setOffline(true);
       const resumed=await offline.newPage();
