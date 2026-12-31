@@ -241,3 +241,31 @@
 .gym-hold-visit span { position: relative; }
 .gym-visit-recorded { font-weight: 650; }
 @media (prefers-reduced-motion: reduce) { .gym-hold-visit[data-holding="true"]::before { transition: none; transform: scaleX(0.12); } }
+
+.gym-checkin-cue, .gym-inline-rest { width: fit-content; border-inline-start: 3px solid #f97316; padding-inline-start: .6rem; }
+.gym-checkin-cue span, .gym-completion-check { display: inline-block; }
+.gym-set-editor[data-next="true"] { border-color: #f97316; }
+.gym-mobile-nav a { position: relative; }
+.gym-mobile-nav a.active::after { content: ""; position: absolute; top: -8px; height: 2px; width: 26px; border-radius: 1px; background: #f97316; }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes gym-confirm-mark { from { opacity: .4; transform: scale(.72) rotate(-10deg); } 65% { transform: scale(1.12); } to { opacity: 1; transform: none; } }
+  @keyframes gym-clock-highlight { 20% { color: #fb923c; } }
+  @keyframes gym-readout-enter { from { opacity: .3; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  @keyframes gym-load-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  .gym-checkin-cue span, .gym-completion-check { animation: gym-confirm-mark 230ms ease-out; }
+  .gym-workout-clock[data-checkin="true"] { animation: gym-clock-highlight 850ms ease-out; }
+  .gym-inline-rest { animation: gym-readout-enter 180ms ease-out; }
+  .gym-set-editor { transition: border-color 180ms ease, background-color 180ms ease; }
+  .gym-set-bars[data-seen="true"] .gym-set-track i { transform-origin: left; animation: gym-load-fill 320ms ease-out; }
+  .gym-mobile-nav a.active::after { animation: gym-load-fill 180ms ease-out; }
+  .gym-profile-tabs button[aria-pressed="true"] { transition: background-color 180ms ease; }
+  .gym-history-day[open] > div, .gym-history-workout[open] > .gym-workout-exercises { animation: gym-readout-enter 180ms ease-out; }
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    :is(.gym-history-day,.gym-history-workout)::details-content {
+      interpolate-size: allow-keywords; block-size: 0; overflow: clip;
+      transition: block-size 200ms ease-out, content-visibility 200ms allow-discrete;
+    }
+    :is(.gym-history-day,.gym-history-workout)[open]::details-content { block-size: auto; }
+  }
+}
