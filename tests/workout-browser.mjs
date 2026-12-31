@@ -182,7 +182,7 @@ try{
           width:document.documentElement.scrollWidth,
           viewport:innerWidth,
           topbar:document.querySelector(".gym-avatar-button").getBoundingClientRect().right,
-          minSetButton:Math.min(...Array.from(document.querySelectorAll(".gym-workout-set button"),el=>el.getBoundingClientRect().height)),
+          minSetButton:Math.min(...Array.from(document.querySelectorAll(".gym-workout-set button")).filter(el=>el.getClientRects().length).map(el=>el.getBoundingClientRect().height)),
         }));
         assert.ok(dimensions.width<=dimensions.viewport,"Workout Log must fit immediately after resizing");
         assert.ok(dimensions.topbar<=dimensions.viewport,"Profile control must stay on screen");
