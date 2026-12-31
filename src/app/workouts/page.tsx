@@ -8,7 +8,7 @@ import TrainingSheet from "@/components/TrainingSheet";
 import FavoriteButton from "@/components/FavoriteButton";
 import GymAttendance from "@/components/GymAttendance";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useInView, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
 import { dateSchema, localDate, tracksTime, tracksWeight, workoutSchema, type SavedWorkout, type Workout, type WorkoutExercise, type WorkoutSet } from "@/lib/workout-log";
 import { exerciseCatalog, exerciseCategories, exerciseNameKey, exerciseSearchRank, type ExerciseCategory } from "@/lib/exercise-catalog";
@@ -73,6 +73,12 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [perSide,setPerSide] = useState(false);
   const [unit,setUnit] = useState<"kg"|"lb">("kg");
   const [exitOpen,setExitOpen] = useState(false);
+  const [completion,setCompletion] = useState<{done:string;next?:string} | null>(null);
+  useEffect(()=>{
+    if (!completion) return;
+    const id=window.setTimeout(()=>setCompletion(null),2200);
+    return ()=>window.clearTimeout(id);
+  },[completion]);
   const [deleteDay,setDeleteDay] = useState<{date:string;rows:LocalWorkout[];selected:string[]}|null>(null);
   const reducedMotion = useReducedMotion();
   const attendance = useAttendance();
@@ -285,6 +291,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const allSets = draft?.workout.exercises.flatMap(ex=>ex.sets) ?? [];
   const activeSet = allSets.find(set=>!set.done && set.startMs !== undefined);
   const lastSet = allSets.find(set=>set.id===draft?.lastSet && set.done);
+  const restingSet = draft?.timer && !activeSet && lastSet?.endMs!==undefined &&
+    !allSets.some(s=>!s.done && ((lastSet.dropGroup && s.dropGroup===lastSet.dropGroup) || (lastSet.round && s.round===lastSet.round))) ? lastSet : undefined;
   const watch = log.stopwatch ?? {timer:{accumulated:0,runningSince:null},laps:[]};
   async function discard() {
     if (!window.confirm("Discard this unfinished draft?")) return;
@@ -414,6 +422,15 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     setMessage("");
     const now=Date.now();
     if (paused || (activeSet && activeSet.id!==set.id)) return;
+    if (set.done) setCompletion(null);
+    else {
+      const remaining = allSets.filter(row=>!row.done && row.id!==set.id);
+      const next = (set.dropGroup && remaining.find(row=>row.dropGroup===set.dropGroup)) ||
+        (set.round && remaining.find(row=>row.round===set.round)) ||
+        exercise.sets.slice(exercise.sets.findIndex(row=>row.id===set.id)+1).find(row=>!row.done) ||
+        remaining[0];
+      setCompletion({done:set.id,next:next?.id});
+    }
     const endMs=draft?.timer ? elapsed(draft.timer,now) : undefined;
     void commit(state=>{
       const d=state.draft;
@@ -655,12 +672,13 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         <div className="flex flex-wrap justify-between items-center gap-3"><h2>{draft.workout.kind==="routine" ? "Routine editor" : "Workout editor"}</h2>
           <button className="gym-secondary" onClick={()=>setExitOpen(true)}>Exit {draft.workout.kind==="routine"?"editor":"workout"}</button>
         </div>
+        {attendance.checkedInWorkout===draft.workout.id && <p role="status" className="gym-checkin-cue"><span aria-hidden="true">✓</span> Visit recorded</p>}
         {exitOpen && <div role="group" aria-label="Exit options" className="flex gap-2 flex-wrap">
           <button className="gym-secondary" onClick={()=>changeClock("shelve")}>Save for later</button>
           <button className="gym-secondary" onClick={discard}>Discard {draft.workout.kind==="routine"?"draft":"workout"}</button>
           <button className="gym-secondary" onClick={()=>setExitOpen(false)}>Keep training</button></div>}
         {draft.autoPaused && <p role="status">Workout paused while you were away.</p>}
-        {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong className="text-xl tabular-nums">Workout · <WorkoutClock timer={draft.timer}>{formatTime}</WorkoutClock></strong>
+        {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong data-checkin={attendance.checkedInWorkout===draft.workout.id && !paused} className="gym-workout-clock text-xl tabular-nums">Workout · <WorkoutClock timer={draft.timer}>{formatTime}</WorkoutClock></strong>
           <button className="gym-secondary" onClick={()=>changeClock(paused?"resume":"pause")}>{paused?"Resume workout":"Pause workout"}</button></div>}
         <details className="gym-workout-settings gym-disclosure"><summary>Workout details</summary><div className="space-y-4 pt-2">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -676,11 +694,6 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </div>
         <label className="gym-field">Notes<textarea maxLength={2000} value={draft.workout.notes} onChange={e=>edit(w=>({...w,notes:e.target.value}))}/></label>
         </div></details>
-        {draft.timer && !activeSet && lastSet?.endMs!==undefined && !allSets.some(s=>!s.done && ((lastSet.dropGroup && s.dropGroup===lastSet.dropGroup) || (lastSet.round && s.round===lastSet.round))) && <WorkoutClock timer={draft.timer}>{ms=>{
-          const rest=Math.max(0,ms-lastSet.endMs);
-          const target=(draft.restTarget??90)*1000;
-          return <p className="font-semibold tabular-nums">Rest · {formatTime(rest)}{target>0 && (rest>=target?" · Target reached":" / "+formatTime(target))}{paused && " · Paused"}</p>;
-        }}</WorkoutClock>}
         <AnimatePresence initial={false}>
           {draft.workout.exercises.map(ex=> <motion.div id={"exercise-"+ex.id} tabIndex={-1} key={ex.id} className="gym-exercise-panel scroll-mt-20" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
             <ExerciseHeading exercise={ex}/>
@@ -699,7 +712,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
               </div>
             </details>
             {ex.perSide && <p className="text-xs text-zinc-400">Left and right are logged independently.</p>}
-            {ex.sets.map((set,index)=> <div key={set.id} className="gym-workout-set gym-set-editor" data-done={set.done} data-drop={set.drop || undefined}>
+            {ex.sets.map((set,index)=> <div key={set.id} className="gym-workout-set gym-set-editor" data-done={set.done} data-drop={set.drop || undefined} data-next={completion?.next===set.id && !activeSet && !set.done}>
               <div className="gym-set-editor-heading">
                 <strong>{setLabel(ex,set,index)}</strong>
                 {set.warmup && <span className="gym-set-badge">Warm-up</span>}
@@ -712,8 +725,13 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
               </div>
               <div className="gym-set-editor-actions">
               {draft.timer && !set.done && !activeSet && <button className="gym-primary" disabled={paused} onClick={()=>startSet(ex,set)}>Start {set.warmup?"warm-up":"set"}</button>}
-              {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?<WorkoutClock timer={draft.timer}>{ms=>"Done · "+formatTime(ms-set.startMs)}</WorkoutClock>:"Mark done"}</button>}
+              {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?<><span className={completion?.done===set.id?"gym-completion-check":undefined}>✓</span> Done</>:activeSet?.id===set.id?<WorkoutClock timer={draft.timer}>{ms=>"Done · "+formatTime(ms-set.startMs)}</WorkoutClock>:"Mark done"}</button>}
               </div>
+              {restingSet?.id===set.id && <WorkoutClock timer={draft.timer}>{ms=>{
+                const rest=Math.max(0,ms-restingSet.endMs!);
+                const target=(draft.restTarget??90)*1000;
+                return <p className="gym-inline-rest font-semibold tabular-nums">Rest · {formatTime(rest)}{target>0 && (rest>=target?" · Target reached":" / "+formatTime(target))}{paused && " · Paused"}</p>;
+              }}</WorkoutClock>}
               {!set.warmup && !set.drop && <details className="gym-exercise-options"><summary>Set options{set.round?" · Superset":""}</summary>
                 <div className="flex flex-wrap items-end gap-2 py-2">
                 {tracksWeight(ex.mode) && <button className="gym-secondary" disabled={ex.sets.length>=50} onClick={()=>addDrop(ex,set)}>Add drop</button>}
@@ -871,7 +889,9 @@ function SetBars({exercise,unit,showTiming=false,roundLabel}:{
   const metric=(set:WorkoutSet)=>weighted?set.loadKg:timed?set.seconds:set.reps;
   const max=Math.max(1,...exercise.sets.map(set=>metric(set)??0));
   const {rests}=exerciseTimes(exercise);
-  return <ul className="gym-set-bars" aria-label={exercise.name+" sets"}>
+  const list=useRef<HTMLUListElement>(null);
+  const seen=useInView(list,{once:true});
+  return <ul ref={list} className="gym-set-bars" data-seen={seen} aria-label={exercise.name+" sets"}>
     {exercise.sets.map((set,index)=>{
       const measurement=timed?set.seconds:set.reps;
       const amount=measurement==null?"Unknown":measurement+(timed?" s":" reps");

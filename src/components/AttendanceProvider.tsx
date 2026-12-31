@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { localDate } from "@/lib/workout-log";
 import { openWorkoutFromVisit } from "@/lib/workout-storage";
@@ -10,6 +10,7 @@ import { useGymAttendance } from "@/lib/use-gym-attendance";
 type Attendance = Omit<ReturnType<typeof useGymAttendance>, "mark"> & {
   mark(day: string): Promise<boolean>;
   workoutStartError: string;
+  checkedInWorkout: string | null;
 };
 const AttendanceContext = createContext<Attendance | null>(null);
 
@@ -19,13 +20,21 @@ export default function AttendanceProvider({userId,children}: {userId?:string;ch
   const router = useRouter();
   const starting = useRef(false);
   const [workoutStartError,setWorkoutStartError] = useState("");
+  const [checkedInWorkout,setCheckedInWorkout] = useState<string | null>(null);
+  useEffect(() => {
+    if (!checkedInWorkout) return;
+    const timeout = window.setTimeout(() => setCheckedInWorkout(null), 4500);
+    return () => window.clearTimeout(timeout);
+  }, [checkedInWorkout]);
   async function mark(day:string) {
     attendance.mark(day);
     if (!userId || day !== localDate() || starting.current) return false;
     starting.current = true;
     setWorkoutStartError("");
     try {
-      await openWorkoutFromVisit(userId);
+      const {draft} = await openWorkoutFromVisit(userId);
+      setCheckedInWorkout(draft?.workout.id ?? null);
+      window.dispatchEvent(new Event("repmark-visit-confirmed"));
       window.dispatchEvent(new Event(workoutStorageChanged));
       if (typeof BroadcastChannel !== "undefined") {
         const channel = new BroadcastChannel("repmark-workout:" + userId);
@@ -41,7 +50,7 @@ export default function AttendanceProvider({userId,children}: {userId?:string;ch
       starting.current = false;
     }
   }
-  return <AttendanceContext.Provider value={{...attendance,mark,workoutStartError}}>{children}</AttendanceContext.Provider>;
+  return <AttendanceContext.Provider value={{...attendance,mark,workoutStartError,checkedInWorkout}}>{children}</AttendanceContext.Provider>;
 }
 
 export function useAttendance() {
