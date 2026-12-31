@@ -581,12 +581,14 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
 
   function workoutDetails(row: LocalWorkout) {
     return <>
-      <ul className="gym-workout-exercises">{row.workout.exercises.map(ex=>{const times=exerciseTimes(ex); return <li key={ex.id}>
-        <strong>{ex.name}</strong>
-        <TimingSummary exercise={ex} times={times}/>
-        <SetBars exercise={ex} unit={unit} showTiming={row.workout.kind==="session"}
-          roundLabel={id=>"Superset round "+roundNumber(row.workout,id)}/>
-      </li>})}</ul>
+      <ul className="gym-workout-exercises">
+        {row.workout.exercises.map(ex=><li key={ex.id} className="gym-exercise-panel">
+          <ExerciseHeading exercise={ex}/>
+          <SetBars exercise={ex} unit={unit} showTiming={row.workout.kind==="session"}
+            roundLabel={id=>"Superset round "+roundNumber(row.workout,id)}/>
+          <TimingSummary exercise={ex} times={exerciseTimes(ex)}/>
+        </li>)}
+      </ul>
       {row.workout.notes && <p className="mt-3 whitespace-pre-wrap break-words">{row.workout.notes}</p>}
     </>;
   }
@@ -670,25 +672,39 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           return <p className="font-semibold tabular-nums">Rest · {formatTime(rest)}{target>0 && (rest>=target?" · Target reached":" / "+formatTime(target))}{paused && " · Paused"}</p>;
         }}</WorkoutClock>}
         <AnimatePresence initial={false}>
-          {draft.workout.exercises.map(ex=> <motion.div id={"exercise-"+ex.id} tabIndex={-1} key={ex.id} className="scroll-mt-20 rounded-xl border border-zinc-700 p-3 space-y-2" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
-            <div className="flex flex-wrap gap-2 items-center justify-between"><h3 className="font-semibold min-w-0 break-words">{ex.name}</h3>
-              <button className="gym-secondary shrink-0" aria-label={`Remove ${ex.name}`} onClick={()=>edit(w=>({...w,exercises:w.exercises.filter(item=>item.id!==ex.id)}))}>Remove</button></div>
+          {draft.workout.exercises.map(ex=> <motion.div id={"exercise-"+ex.id} tabIndex={-1} key={ex.id} className="gym-exercise-panel scroll-mt-20" initial={reducedMotion ? false : {opacity:0,y:5}} animate={{opacity:1,y:0}}>
+            <ExerciseHeading exercise={ex}/>
             {draft.workout.kind==="session" && <PreviousSets key={movementKey(ex.name)} history={historyIndex.get(movementKey(ex.name))}
               started={!!draft.timer && ex.sets.some(set=>set.startMs!==undefined)} unit={unit} onPreview={()=>setPreview({name:ex.name,id:ex.id})}/>}
+            <details className="gym-exercise-options">
+              <summary>Exercise options</summary>
+              <div className="space-y-2 pt-2">
             <ExerciseNameEditor exercise={ex} onApply={(name,bodyPart)=>changeExercise(ex.id,current=>({...current,name,bodyPart}))}/>
             {!exerciseBodyPart({name:ex.name}) && <label className="gym-field max-w-56">Body part · optional
               <AnimatedSelect label={`Body part for ${ex.name}`} value={ex.bodyPart??""} onValueChange={value=>changeExercise(ex.id,current=>({...current,bodyPart:(value || undefined) as ExerciseCategory | undefined}))}>
                 <option value="">Unassigned</option>{exerciseCategories.map(part=><option key={part} value={part}>{part}</option>)}
               </AnimatedSelect></label>}
+                <button className="gym-secondary" aria-label={`Remove ${ex.name}`}
+                  onClick={()=>edit(w=>({...w,exercises:w.exercises.filter(item=>item.id!==ex.id)}))}>Remove exercise</button>
+              </div>
+            </details>
             {ex.perSide && <p className="text-xs text-zinc-400">Left and right are logged independently.</p>}
-            {ex.sets.map((set,index)=> <div key={set.id} className="gym-workout-set flex flex-wrap items-end gap-2 rounded-lg bg-zinc-900 p-2">
-              <span className={`gym-set-label py-2 text-sm ${set.side||set.warmup?"basis-full font-semibold text-orange-300":""}`}>{setLabel(ex,set,index)}</span>
+            {ex.sets.map((set,index)=> <div key={set.id} className="gym-workout-set gym-set-editor" data-done={set.done} data-drop={set.drop || undefined}>
+              <div className="gym-set-editor-heading">
+                <strong>{setLabel(ex,set,index)}</strong>
+                {set.warmup && <span className="gym-set-badge">Warm-up</span>}
+                {set.round && <span className="gym-set-badge">Superset round {roundNumber(draft.workout,set.round)}</span>}
+              </div>
+              <div className="gym-set-editor-fields">
               {tracksWeight(ex.mode) && <label className="gym-field flex-1 min-w-20">{ex.name.toLowerCase().startsWith("weighted ")?"Added weight":"Weight"} ({unit})<input type="number" min="0" step="any" value={set.loadKg===null?"":unit==="kg"?set.loadKg:Number((set.loadKg/.45359237).toFixed(3))} onChange={e=>{const value=numeric(e.target.value);changeSet(ex.id,set.id,{loadKg:value===null?null:unit==="kg"?value:value*.45359237});}}/></label>}
               {tracksTime(ex.mode) ? <label className="gym-field flex-1 min-w-20">Seconds<input type="number" min="1" step="1" value={set.seconds??""} onChange={e=>changeSet(ex.id,set.id,{seconds:numeric(e.target.value)})}/></label>
                 : <label className="gym-field flex-1 min-w-16">Reps<input type="number" min="1" step="1" value={set.reps??""} onChange={e=>changeSet(ex.id,set.id,{reps:numeric(e.target.value)})}/></label>}
+              </div>
+              <div className="gym-set-editor-actions">
               {draft.timer && !set.done && !activeSet && <button className="gym-primary" disabled={paused} onClick={()=>startSet(ex,set)}>Start {set.warmup?"warm-up":"set"}</button>}
               {draft.workout.kind==="session" && <button disabled={paused || (!!activeSet && activeSet.id!==set.id)} className={set.done?"gym-primary":"gym-secondary"} aria-pressed={set.done} onClick={()=>toggleSet(ex,set)}>{set.done?"✓ Done":activeSet?.id===set.id?<WorkoutClock timer={draft.timer}>{ms=>"Done · "+formatTime(ms-set.startMs)}</WorkoutClock>:"Mark done"}</button>}
-              {!set.warmup && !set.drop && <details className="basis-full"><summary>Set options{set.round?" · Superset":""}</summary>
+              </div>
+              {!set.warmup && !set.drop && <details className="gym-exercise-options"><summary>Set options{set.round?" · Superset":""}</summary>
                 <div className="flex flex-wrap items-end gap-2 py-2">
                 {tracksWeight(ex.mode) && <button className="gym-secondary" disabled={ex.sets.length>=50} onClick={()=>addDrop(ex,set)}>Add drop</button>}
                 <label className="gym-field">Superset with<select value="" onChange={e=>e.target.value && linkRound(set,e.target.value)}>
@@ -697,9 +713,10 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
                 </select></label>
                 {set.round && <><button className="gym-secondary" onClick={()=>addRound(set.round!)}>Add round</button>
                 <button className="gym-secondary" onClick={()=>changeExercise(ex.id,e=>({...e,sets:e.sets.map(s=>s.round===set.round?{...s,round:undefined}:s)}))}>Unlink exercise</button></>}
+                <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id && !(!set.drop && set.dropGroup && row.dropGroup===set.dropGroup))}))}>Remove set</button>
                 </div></details>}
               {set.round && <small className="basis-full">Superset round {roundNumber(draft.workout,set.round)} · {draft.workout.exercises.filter(e=>e.sets.some(s=>s.round===set.round)).map(e=>e.name).join(" + ")}</small>}
-              <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id && !(!set.drop && set.dropGroup && row.dropGroup===set.dropGroup))}))}>×</button>
+              {(set.warmup || set.drop) && <button className="gym-secondary" aria-label={`Remove ${setLabel(ex,set,index)} for ${ex.name}`} onClick={()=>changeExercise(ex.id,prev=>({...prev,sets:prev.sets.filter(row=>row.id!==set.id && !(!set.drop && set.dropGroup && row.dropGroup===set.dropGroup))}))}>Remove set</button>}
             </div>)}
             <div className="flex flex-wrap gap-2">
               <button className="gym-secondary" disabled={ex.sets.length>=(ex.perSide?49:50)} onClick={()=>addSets(ex,ex.perSide?["left","right"]:[undefined])}>{ex.perSide?"Add both sides":"Add set"}</button>
@@ -722,6 +739,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </div>
         <div className="flex flex-wrap gap-2"><button className="gym-secondary" disabled={!exerciseName.trim()} onClick={()=>addExercise()}>Add exercise</button>
           {previousBlocks && <button className="gym-secondary" onClick={()=>setPreview({name:canonicalName})}>Show previous sets</button>}
+        </div>
+        <div className="gym-workout-save">
           <button className="gym-primary" disabled={busy} onClick={()=>void save()}>{draft.workout.kind==="routine" ? "Save routine" : records.some(row=>row.workout.id===draft.workout.id) ? "Save changes" : "Finish workout"}</button>
         </div>
       </section> : <>
@@ -779,7 +798,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
             {historyDays.length ? <div className="gym-history-days">{historyDays.map(day=><details key={day.date} className="gym-history-day">
               <summary><strong>{formatDate(day.date)}, {day.date.slice(0,4)}</strong><span>{day.rows.length} {day.rows.length===1?"workout":"workouts"}</span><span className="gym-history-tags">{[...day.parts].join(" · ") || "No tagged working sets"}</span></summary>
               <div><button type="button" className="gym-secondary my-2" onClick={()=>openDayDeletion(day.date)}>Delete day&apos;s workouts</button>{day.rows.map(row=><details key={row.workout.id} className="gym-history-workout">
-                <summary>{row.workout.title} · {workoutDuration(row.workout)}{row.pending ? " · "+syncLabel(row) : ""}</summary>
+                <summary><strong className="gym-saved-workout-title">{row.workout.title}</strong>
+                  <span className="gym-saved-workout-meta">{workoutDuration(row.workout)} · {row.workout.exercises.length} exercises{row.pending ? " · "+syncLabel(row) : ""}</span></summary>
                 <div className="mt-2 flex gap-2 items-center"><FavoriteButton name={row.workout.title} pressed={favorites.workouts.includes(row.workout.id)} onToggle={()=>toggleFavorite("workouts",row.workout.id)}/><span className="text-sm text-zinc-400">{row.workout.exercises.length} exercises</span></div>
                 {workoutDetails(row)}{workoutActions(row)}
               </details>)}</div>
@@ -795,7 +815,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
               const {workout}=row;
               const sets=workout.exercises.reduce((count,exercise)=>count+exercise.sets.filter(set=>!set.warmup && !set.drop).length,0);
               return <tr key={workout.id}>
-                <td><details><summary><strong>{workout.title}</strong><span className="gym-table-compact">{formatDate(workout.date)} · {workoutDuration(workout)} · {workout.exercises.length} exercises · {sets} work sets</span>{row.pending && <small className="block">{syncLabel(row)}</small>}</summary>{workoutDetails(row)}{workoutActions(row)}</details></td>
+                <td><details><summary><strong className="gym-saved-workout-title">{workout.title}</strong><span className="gym-table-compact">{formatDate(workout.date)} · {workoutDuration(workout)} · {workout.exercises.length} exercises · {sets} work sets</span>{row.pending && <small className="block">{syncLabel(row)}</small>}</summary>{workoutDetails(row)}{workoutActions(row)}</details></td>
                 <td className="gym-table-wide">{formatDate(workout.date)}</td><td className="gym-table-wide">{workoutDuration(workout)}</td><td className="gym-table-wide">{workout.exercises.length}</td><td className="gym-table-wide">{sets}</td>
                 <td><FavoriteButton name={workout.title} pressed={favorites.workouts.includes(workout.id)} onToggle={()=>toggleFavorite("workouts",workout.id)}/></td>
               </tr>;
@@ -827,6 +847,14 @@ function WorkoutClock({timer,children}:{timer?:Timer;children:(ms:number)=>React
   return children(timer?elapsed(timer,now):0);
 }
 
+function ExerciseHeading({exercise}:{exercise:WorkoutExercise}){
+  const part=exerciseBodyPart(exercise);
+  return <header className="gym-exercise-heading">
+    <h3>{exercise.name}</h3>
+    <p>{part && `${part} · `}{exercise.sets.length} {exercise.sets.length===1?"set":"sets"}</p>
+  </header>;
+}
+
 function SetBars({exercise,unit,showTiming=false,roundLabel}:{
   exercise:WorkoutExercise;unit:"kg"|"lb";showTiming?:boolean;roundLabel?:(id:string)=>string;
 }){
@@ -843,15 +871,19 @@ function SetBars({exercise,unit,showTiming=false,roundLabel}:{
       const startsDrop=!!set.dropGroup && !set.drop && exercise.sets.some(row=>row.drop && row.dropGroup===set.dropGroup);
       const setTime=set.startMs!==undefined && set.endMs!==undefined?formatTime(set.endMs-set.startMs):null;
       return <li key={set.id} className="gym-set-bar-row" data-drop={set.drop || undefined}>
-        {(startsDrop || set.round) && <small className="gym-set-bar-note">{[startsDrop?"Drop set":null,
-          set.round?(roundLabel?.(set.round)??"Superset"):null].filter(Boolean).join(" · ")}</small>}
+        {(set.warmup || startsDrop || (set.round && !set.drop)) && <div className="gym-set-bar-note">
+          {set.warmup && <span className="gym-set-badge">Warm-up</span>}
+          {startsDrop && <span className="gym-set-badge">Drop set</span>}
+          {set.round && !set.drop && <span className="gym-set-badge">{roundLabel?.(set.round)??"Superset"}</span>}
+        </div>}
         <span>{setLabel(exercise,set,index)}</span>
         <div aria-hidden="true" className="gym-set-track"><i style={{width:(measured??0)/max*100+"%"}}/></div>
         <span className="gym-set-value">{weighted && load!==null?load+" "+unit+" × ":""}{amount}</span>
-        {(showTiming || rests.has(set.id)) && <small className="gym-set-bar-note">
-          {showTiming && (setTime?"Set time "+setTime:"Time unrecorded")}
-          {rests.has(set.id) && (showTiming?" · ":"")+"Rest before "+formatTime(rests.get(set.id)!)}
-        </small>}
+        {((showTiming && setTime) || rests.has(set.id)) && <details className="gym-set-bar-note gym-set-timing">
+          <summary>Set timing</summary>
+          <span>{[showTiming && setTime ? "Set time "+setTime : null,
+            rests.has(set.id) ? "Rest before "+formatTime(rests.get(set.id)!) : null].filter(Boolean).join(" · ")}</span>
+        </details>}
       </li>;
     })}
   </ul>;
@@ -860,7 +892,7 @@ function SetBars({exercise,unit,showTiming=false,roundLabel}:{
 function PreviousTable({history,unit}:{history:PreviousExerciseSession;unit:"kg"|"lb"}) {
   const working=history.exercises.flatMap(ex=>ex.sets.filter(set=>!set.warmup));
   return <div className="space-y-3"><p className="text-sm">{working.filter(s=>!s.drop).length} working sets · {working.reduce((n,set)=>n+(set.reps??0),0)} working reps</p>
-    {history.exercises.map(ex=><SetBars key={ex.id} exercise={ex} unit={unit}/>)}</div>;
+    {history.exercises.map(ex=><section key={ex.id} className="gym-exercise-panel"><ExerciseHeading exercise={ex}/><SetBars exercise={ex} unit={unit} showTiming/></section>)}</div>;
 }
 
 function PreviousSets({history,started,unit,onPreview}:{history?:PreviousExerciseSession;started:boolean;unit:"kg"|"lb";onPreview:()=>void}) {
