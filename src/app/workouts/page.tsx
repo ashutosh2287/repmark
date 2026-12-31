@@ -17,7 +17,7 @@ import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProv
 import { makeWorkoutExport, downloadWorkoutExport } from "@/lib/workout-export";
 import { sameValue } from "@/lib/workout-merge";
 import { apiFetch } from "@/lib/api-fetch";
-import { fetchWorkoutHistory, emptyLog, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type Timer, type DraftRecovery } from "@/lib/workout-storage";
+import { fetchWorkoutHistory, emptyLog, newTimedWorkout, workoutStorage, openWorkoutStorage, persistWorkoutChange, updateWorkoutStorage, type LocalWorkout, type WorkoutLogState, type Timer, type DraftRecovery } from "@/lib/workout-storage";
 
 const blankSet = (side?: WorkoutSet["side"], warmup?: true): WorkoutSet => ({id:crypto.randomUUID(),reps:null,seconds:null,loadKg:null,done:false,...(side ? {side} : {}),...(warmup ? {warmup} : {})});
 const formatDate = (date: string) => new Date(date+"T12:00:00").toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
@@ -330,6 +330,11 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   function begin(kind:Workout["kind"],source?:LocalWorkout,update=false) {
     if (draft && !window.confirm("Replace the current unfinished workout?")) return;
     setMessage("");
+    if(kind==="session" && !source && !update && pickedDate===localDate()){
+      setExitOpen(false);
+      void commit(state=>({...state,draft:newTimedWorkout()}));
+      return;
+    }
     const copy = source?.workout;
     const workout: Workout = update && copy ? copy : {
       id:crypto.randomUUID(),kind,startedAt:new Date().toISOString(),date:pickedDate,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,

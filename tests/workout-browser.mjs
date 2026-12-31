@@ -157,7 +157,7 @@ try{
     }finally{await c.close();}
   }
   {
-    const {c,a,b,userId}=await fixture();
+    const {c,a,b,userId,until}=await fixture();
     await b.close();
     await a.bringToFront();
     const staleDates=["2025-11-20","2025-12-21","2025-12-22","2025-12-23"];
@@ -189,6 +189,7 @@ try{
           [staleDates[1]]:{visited:false,id:"one"},[staleDates[2]]:{visited:false,id:"two"}
         }}));
       },{userId,staleDates});
+      const before=(await until(a,state=>!!state?.draft?.timer)).draft;
       await a.goto(base+"/dashboard");
       const hold=a.getByRole("button",{name:/Hold to mark today/});
       await hold.click();
@@ -201,7 +202,11 @@ try{
       const bounds=await hold.boundingBox();
       await a.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
       await a.mouse.down();
-      await a.getByRole("region",{name:"Today's gym attendance"}).getByText("Visit recorded",{exact:true}).first().waitFor();
+      await a.waitForURL(base+"/workouts");
+      await a.getByRole("heading",{name:"Workout editor"}).waitFor();
+      const reopened=(await until(a,state=>!!state?.draft?.timer)).draft;
+      assert.equal(reopened.workout.id,before.workout.id);
+      assert.deepEqual(reopened.timer,before.timer);
       await a.mouse.up();
       await a.waitForFunction(({id,count})=>{
         const snap=JSON.parse(localStorage.getItem("repmark-attendance:"+id)??"{}");
@@ -210,7 +215,7 @@ try{
       assert.deepEqual(cleared,staleDates.slice(1,3));
       assert.equal(remote.size,3);
       assert.equal(await a.getByRole("button",{name:/clear.*visit/i}).count(),0);
-      console.log("PASS date-scoped queued clears, capped attendance pages and hold-to-mark");
+      console.log("PASS date-scoped queued clears, capped attendance pages and hold-to-mark preserving an existing timer");
     }finally{await c.close();}
   }
   {

@@ -1,7 +1,7 @@
 import { sameValue, mergeWorkoutChange, WorkoutConflict } from "./workout-merge";
 import { pause } from "./workout-timing";
 import { apiFetch } from "./api-fetch";
-import type { SavedWorkout, Workout } from "./workout-log";
+import { localDate, type SavedWorkout, type Workout } from "./workout-log";
 
 export type LocalWorkout = SavedWorkout & { pending?: "save" | "delete"; conflict?: boolean };
 export type Timer = { accumulated: number; runningSince: number | null };
@@ -15,6 +15,26 @@ export type WorkoutLogState = {
   entries: LocalWorkout[];
 };
 export const emptyLog: WorkoutLogState = {draft:null, entries:[]};
+
+export function newTimedWorkout(now = Date.now()): WorkoutDraft {
+  const date = new Date(now);
+  return {
+    workout: {
+      id: crypto.randomUUID(), kind: "session", startedAt: date.toISOString(), date: localDate(date),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      title: "Workout", notes: "", minutes: 0, exercises: [],
+    },
+    timer: {accumulated: 0, runningSince: now}, version: 0, restUntil: 0,
+  };
+}
+
+export async function openWorkoutFromVisit(userId: string) {
+  return updateWorkoutStorage(userId, state => ({
+    ...state,
+    generation: state.generation ?? crypto.randomUUID(),
+    draft: state.draft ?? newTimedWorkout(),
+  }));
+}
 
 // Version 1 clients opened this database with an explicit version and could
 // replace whole-account snapshots. Upgrading preserves the object store while

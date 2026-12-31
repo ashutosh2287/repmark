@@ -41,7 +41,7 @@ export default function HoldVisit({ recorded, today, onMark }: {
       onPointerUp={cancel} onPointerCancel={cancel} onLostPointerCapture={cancel}
       onBlur={cancel} onContextMenu={event => event.preventDefault()}
       onClick={event => { if (event.detail === 0) setConfirming(true); }}>
-      <span>{today ? "Hold to mark today’s visit" : "Hold to mark gym visit"}</span>
+      <span>{today ? "Hold to mark today’s visit and start workout" : "Hold to mark gym visit"}</span>
     </button>
     {!confirming ? <button type="button" className="gym-secondary" onClick={() => setConfirming(true)}
       aria-label={label + " with confirmation"}>Use confirmation</button>
