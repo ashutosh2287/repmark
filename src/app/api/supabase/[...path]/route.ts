@@ -10,6 +10,15 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     return NextResponse.json({ message: "Unsupported endpoint" }, { status: 404 });
   }
 
+  if (request.method === "DELETE" && path.join("/") === "rest/v1/gym_attendance") {
+    const parameters = request.nextUrl.searchParams;
+    if ([...parameters].length !== 2 ||
+        !/^eq\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(parameters.get("user_id") ?? "") ||
+        !/^eq\.\d{4}-\d{2}-\d{2}$/.test(parameters.get("visit_date") ?? "")) {
+      return NextResponse.json({ message: "An attendance deletion must specify one account and one date." }, { status: 400 });
+    }
+  }
+
   const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!base) return NextResponse.json({ message: "Authentication service not configured" }, { status: 503 });
   const target = new URL(path.map(encodeURIComponent).join("/"), base.replace(/\/$/, "") + "/");

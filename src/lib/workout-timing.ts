@@ -1,5 +1,5 @@
 import type { Workout, WorkoutExercise, WorkoutSet } from "./workout-log";
-import type { Timer } from "./workout-storage";
+import type { Timer, WorkoutDraft } from "./workout-storage";
 
 export function elapsed(timer: Timer, now: number) {
   return timer.accumulated + (timer.runningSince === null ? 0 : Math.max(0, now - timer.runningSince));
@@ -44,4 +44,14 @@ export function exerciseTimes(exercise: WorkoutExercise) {
     }
   }
   return { lifting, rest, full, rests, partial: sets.some(set => set.startMs === undefined || set.endMs === undefined) };
+}
+
+export type WorkoutPresence = { id: string; runningSince: number; at: number };
+
+export function pauseAfterAbsence(draft: WorkoutDraft, presence: WorkoutPresence | undefined, now: number) {
+  const timer = draft.timer;
+  if (!timer || timer.runningSince === null || draft.shelved || !presence ||
+      presence.id !== draft.workout.id || presence.runningSince !== timer.runningSince ||
+      !Number.isFinite(presence.at) || presence.at < timer.runningSince || now - presence.at < 300000) return draft;
+  return {...draft, timer: pause(timer, presence.at), autoPaused: true as const};
 }

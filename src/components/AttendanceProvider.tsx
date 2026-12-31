@@ -1,11 +1,13 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
+import { useWorkoutPresence } from "@/lib/use-workout-presence";
 import { useGymAttendance } from "@/lib/use-gym-attendance";
 
 const AttendanceContext = createContext<ReturnType<typeof useGymAttendance> | null>(null);
 
 export default function AttendanceProvider({userId,children}: {userId?:string;children:ReactNode}) {
+  useWorkoutPresence(userId);
   const attendance = useGymAttendance(userId);
   return <AttendanceContext.Provider value={attendance}>{children}</AttendanceContext.Provider>;
 }

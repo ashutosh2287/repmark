@@ -234,3 +234,10 @@
   .gym-workout-save { position: sticky; bottom: calc(4.65rem + env(safe-area-inset-bottom, 0px)); z-index: 2; }
   .gym-workout-save > button { width: 100%; }
 }
+
+.gym-hold-visit { position: relative; overflow: hidden; touch-action: manipulation; user-select: none; }
+.gym-hold-visit::before { content: ""; position: absolute; inset: 0; background: #0003; transform: scaleX(0); transform-origin: left; pointer-events: none; }
+.gym-hold-visit[data-holding="true"]::before { transform: scaleX(1); transition: transform 900ms linear; }
+.gym-hold-visit span { position: relative; }
+.gym-visit-recorded { font-weight: 650; }
+@media (prefers-reduced-motion: reduce) { .gym-hold-visit[data-holding="true"]::before { transition: none; transform: scaleX(0.12); } }

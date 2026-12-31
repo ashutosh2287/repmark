@@ -1,5 +1,6 @@
 "use client";
 
+import HoldVisit from "@/components/HoldVisit";
 import Link from "next/link";
 import { useAccountProfile } from "@/components/AccountProfile";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
@@ -131,7 +132,7 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
       <div><div className="text-xs font-semibold text-zinc-400 mb-2">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div><h1 className="gym-title">Welcome back, {name}.</h1><p className="gym-subtitle">Here&apos;s your training progress.</p></div>
       <section className="gym-card gym-attendance-check-in" aria-label="Today's gym attendance">
         <div><h2>Gym attendance today</h2><p className="gym-subtitle" role="status">{visitedToday ? "Visit recorded" : "No visit recorded today"}</p></div>
-        <button type="button" className={visitedToday?"gym-secondary":"gym-primary"} onClick={()=>mark(today,!visitedToday)}>{visitedToday?"Clear today's visit":"Mark today's visit"}</button>
+        <HoldVisit key={today} recorded={visitedToday} today onMark={()=>mark(today)}/>
         <AttendanceSyncStatus/>
       </section>
       {(workoutError||error) && <div role="status" className="gym-card flex flex-wrap items-center gap-2">{[workoutError,error].filter(Boolean).join(" ")} <button className="gym-secondary" onClick={()=>setRefresh(v=>v+1)}>Retry</button></div>}

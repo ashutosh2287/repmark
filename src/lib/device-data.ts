@@ -5,7 +5,7 @@ export function isAccountStorageKey(key:string,userId:string) {
   const exact=[
     "repmark-attendance:"+userId,"repmark-favorites:"+userId,
     "repmark-activity:"+userId,"repmark-activity-draft:"+userId,
-    "repmark-health-steps:"+userId,
+    "repmark-health-steps:"+userId,"repmark-workout-presence:"+userId,
     "ai-gym:nutrition-profile:"+userId,"ai-gym:form-intelligence:"+userId,
     "ai-gym:coach:"+userId,"ai-gym:coach:"+userId+":profile",
   ];

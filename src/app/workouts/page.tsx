@@ -1,5 +1,7 @@
 "use client";
 
+import { workoutStorageChanged } from "@/lib/use-workout-presence";
+import HoldVisit from "@/components/HoldVisit";
 import { elapsed, pause, formatTime, workoutDuration, exerciseTimes, repeatSet } from "@/lib/workout-timing";
 import AnimatedSelect from "@/components/AnimatedSelect";
 import TrainingSheet from "@/components/TrainingSheet";
@@ -71,7 +73,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   const [perSide,setPerSide] = useState(false);
   const [unit,setUnit] = useState<"kg"|"lb">("kg");
   const [exitOpen,setExitOpen] = useState(false);
-  const [deleteDay,setDeleteDay] = useState<{date:string;rows:LocalWorkout[];selected:string[];clearVisit:boolean}|null>(null);
+  const [deleteDay,setDeleteDay] = useState<{date:string;rows:LocalWorkout[];selected:string[]}|null>(null);
   const reducedMotion = useReducedMotion();
   const attendance = useAttendance();
   const favoritesKey = `repmark-favorites:${user}`;
@@ -117,6 +119,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         const result=await persistWorkoutChange(user,base,proposed);
         if(queued.current===ticket) publish(result.state);
         channel.current?.postMessage("changed");
+        window.dispatchEvent(new Event(workoutStorageChanged));
         if(result.conflict) setStorageError("Another tab changed this workout. Review any recovered edits below and retry the action if needed.");
         else setStorageError("");
         return !result.conflict;
@@ -266,7 +269,9 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
     channel.current=bus;
     if(bus)bus.onmessage=()=>void refresh();
     window.addEventListener("focus",refresh);
-    return ()=>{closed=true;bus?.close();channel.current=null;window.removeEventListener("focus",refresh);};
+    window.addEventListener(workoutStorageChanged,refresh);
+    void refresh();
+    return ()=>{closed=true;bus?.close();channel.current=null;window.removeEventListener("focus",refresh);window.removeEventListener(workoutStorageChanged,refresh);};
   },[ready,user,publish]);
   useEffect(()=>{
     if (!ready) return;
@@ -292,7 +297,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
       const d=state.draft;
       if (!d) return state;
       const timer=d.timer && (action==="resume" ? {...d.timer,runningSince:d.timer.runningSince ?? now} : pause(d.timer,now));
-      return {...state,draft:{...d,timer,shelved:action==="shelve"}};
+      return {...state,draft:{...d,timer,autoPaused:undefined,shelved:action==="shelve"}};
     });
   }
   function stopwatch(action:"toggle"|"lap"|"reset") {
@@ -453,17 +458,16 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
   }
   function openDayDeletion(day:string) {
     const rows=current.current.entries.filter(row=>row.pending!=="delete"&&row.workout.kind==="session"&&row.workout.date===day);
-    setDeleteDay({date:day,rows,selected:rows.map(row=>row.workout.id),clearVisit:attendance.visits.has(day)});
+    setDeleteDay({date:day,rows,selected:rows.map(row=>row.workout.id)});
   }
   async function confirmDayDeletion() {
     if(!deleteDay || busy)return;
-    const {date:day,rows,selected,clearVisit}=deleteDay;
+    const {date:day,rows,selected}=deleteDay;
     const latest=current.current.entries.filter(row=>row.pending!=="delete"&&row.workout.kind==="session"&&row.workout.date===day);
     if(!sameValue(rows,latest)) {setMessage("The workouts for this date changed. Review the day again before deleting.");openDayDeletion(day);return;}
     const ids=new Set(selected);
-    if(!ids.size && !clearVisit)return;
+    if(!ids.size)return;
     if(!await commit(state=>({...state,entries:state.entries.map(row=>ids.has(row.workout.id)&&row.workout.kind==="session"&&row.workout.date===day?{...row,pending:"delete" as const}:row)})))return;
-    if(clearVisit)attendance.mark(day,false);
     const next={...favorites,workouts:favorites.workouts.filter(id=>!ids.has(id))};
     setFavorites(next);
     try{localStorage.setItem(favoritesKey,JSON.stringify(next));}catch{}
@@ -650,6 +654,7 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           <button className="gym-secondary" onClick={()=>changeClock("shelve")}>Save for later</button>
           <button className="gym-secondary" onClick={discard}>Discard {draft.workout.kind==="routine"?"draft":"workout"}</button>
           <button className="gym-secondary" onClick={()=>setExitOpen(false)}>Keep training</button></div>}
+        {draft.autoPaused && <p role="status">Workout paused while you were away.</p>}
         {draft.timer && <div className="flex flex-wrap items-center gap-3"><strong className="text-xl tabular-nums">Workout · <WorkoutClock timer={draft.timer}>{formatTime}</WorkoutClock></strong>
           <button className="gym-secondary" onClick={()=>changeClock(paused?"resume":"pause")}>{paused?"Resume workout":"Pause workout"}</button></div>}
         <details className="gym-workout-settings gym-disclosure"><summary>Workout details</summary><div className="space-y-4 pt-2">
@@ -751,8 +756,8 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
           <div className="flex flex-wrap gap-3 items-end">
             <label className="gym-field">Workout date<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
             <button className="gym-primary" onClick={()=>begin("session")}>{pickedDate===localDate() ? "Start workout" : "Log past workout"}</button>
-            <button type="button" className="gym-secondary" disabled={pickedDate>localDate()} onClick={()=>attendance.mark(pickedDate,!attendance.visits.has(pickedDate))}>{attendance.visits.has(pickedDate)?"Clear gym visit":"Mark gym visit"}</button>
-            {(sessions.some(row=>row.workout.date===pickedDate)||attendance.visits.has(pickedDate))&&<button type="button" className="gym-secondary" onClick={()=>openDayDeletion(pickedDate)}>Delete day&apos;s workouts</button>}
+            {pickedDate<=localDate() && <HoldVisit key={pickedDate} recorded={attendance.visits.has(pickedDate)} today={pickedDate===localDate()} onMark={()=>attendance.mark(pickedDate)}/>}
+            {(sessions.some(row=>row.workout.date===pickedDate))&&<button type="button" className="gym-secondary" onClick={()=>openDayDeletion(pickedDate)}>Delete day&apos;s workouts</button>}
           </div>
           <div className="gym-workout-days" aria-label="Last seven days">{Array.from({length:7},(_,i)=>{
             const d=new Date();d.setDate(d.getDate()-6+i);const day=localDate(d);
@@ -824,10 +829,9 @@ function WorkoutLog({user,token}:{user:string;token:string}) {
         </section>}
       </>}
     </>}
-    {deleteDay&&<TrainingSheet title={"Delete records for "+new Date(deleteDay.date+"T12:00:00").toLocaleDateString(undefined,{dateStyle:"full"})} onClose={()=>setDeleteDay(null)} actions={<button className="gym-secondary" disabled={busy||(!deleteDay.selected.length&&!deleteDay.clearVisit)} onClick={()=>void confirmDayDeletion()}>Permanently delete selected records</button>}>
+    {deleteDay&&<TrainingSheet title={"Delete records for "+new Date(deleteDay.date+"T12:00:00").toLocaleDateString(undefined,{dateStyle:"full"})} onClose={()=>setDeleteDay(null)} actions={<button className="gym-secondary" disabled={busy||!deleteDay.selected.length} onClick={()=>void confirmDayDeletion()}>Permanently delete selected records</button>}>
       <div className="space-y-3 p-3"><p className="gym-subtitle">Select workouts to remove from history and training totals. This includes workouts hidden by your filters.</p>
         {deleteDay.rows.map(row=><label className="gym-filter-check" key={row.workout.id}><input type="checkbox" checked={deleteDay.selected.includes(row.workout.id)} onChange={e=>setDeleteDay(current=>current&&({...current,selected:e.target.checked?[...current.selected,row.workout.id]:current.selected.filter(id=>id!==row.workout.id)}))}/>{row.workout.title} · {row.workout.exercises.length} exercises · {workoutDuration(row.workout)}</label>)}
-        <label className="gym-filter-check"><input type="checkbox" checked={deleteDay.clearVisit} onChange={e=>setDeleteDay(current=>current&&({...current,clearVisit:e.target.checked}))}/>Clear gym attendance for this date</label>
         <p className="gym-subtitle">Saved routines and other dates remain available.</p>
       </div>
     </TrainingSheet>}
