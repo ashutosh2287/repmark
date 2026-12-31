@@ -10,6 +10,8 @@ const aliases = new Map<string,ExerciseCategory>([
 
 export function exerciseBodyPart(exercise: Pick<WorkoutExercise,"name"|"bodyPart">) {
   const key = exerciseNameKey(exercise.name);
+  // An older catalog could save a Legs tag when replacing an exercise with this movement.
+  if (key === "seatedgoodmorning" && exercise.bodyPart === "Legs") return catalogParts.get(key);
   return exercise.bodyPart ?? catalogParts.get(key) ?? aliases.get(key);
 }
 
