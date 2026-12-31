@@ -38,14 +38,15 @@ export function useGymAttendance(userId?: string) {
     if (!userId || !navigator.onLine || activeSyncs.has(key)) return;
     setBusy(true);
     const run = async ()=>{
-      const table = supabase.from("gym_attendance");
+      // PostgREST builders retain filters. Use a fresh builder for each request.
+      const table = () => supabase.from("gym_attendance");
       for (;;) {
         // Save the desired state so retrying after an interrupted request is safe.
         for (const [day,change] of Object.entries(read().pending)) {
           if (!dateSchema.safeParse(day).success || day > localDate()) throw Error("Invalid queued attendance date.");
           const result = change.visited
-            ? await table.upsert({user_id:userId,visit_date:day},{onConflict:"user_id,visit_date",ignoreDuplicates:true}).abortSignal(AbortSignal.timeout(12000))
-            : await table.delete().eq("user_id",userId).eq("visit_date",day).abortSignal(AbortSignal.timeout(12000));
+            ? await table().upsert({user_id:userId,visit_date:day},{onConflict:"user_id,visit_date",ignoreDuplicates:true}).abortSignal(AbortSignal.timeout(12000))
+            : await table().delete().eq("user_id",userId).eq("visit_date",day).abortSignal(AbortSignal.timeout(12000));
           if (result.error) throw result.error;
           const latest = read();
           if (latest.pending[day]?.id!==change.id) continue;
@@ -59,7 +60,7 @@ export function useGymAttendance(userId?: string) {
         const visits: string[] = [];
         let cursor = "";
         for (;;) {
-          const query = table.select("visit_date").eq("user_id",userId).order("visit_date").limit(500);
+          const query = table().select("visit_date").eq("user_id",userId).order("visit_date").limit(500);
           if (cursor) query.gt("visit_date",cursor);
           const {data,error} = await query.abortSignal(AbortSignal.timeout(12000));
           if (error) throw error;

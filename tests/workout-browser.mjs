@@ -167,7 +167,8 @@ try{
       await a.route("**/api/supabase/rest/v1/gym_attendance*",async route=>{
         const request=route.request(),params=new URL(request.url()).searchParams;
         if(request.method()==="DELETE"){
-          assert.equal(params.get("user_id"),"eq."+userId);
+          assert.deepEqual(params.getAll("user_id"),["eq."+userId]);
+          assert.equal(params.getAll("visit_date").length,1);
           const date=params.get("visit_date")?.replace(/^eq\./,"");
           assert.ok(date && staleDates.includes(date));
           cleared.push(date);
@@ -178,7 +179,9 @@ try{
           remote.add(request.postDataJSON().visit_date);
           return route.fulfill({status:201,json:[]});
         }
-        const after=params.get("visit_date")?.slice(3)??"";
+        const cursor=params.getAll("visit_date");
+        assert.ok(cursor.length===0 || (cursor.length===1 && cursor[0].startsWith("gt.")));
+        const after=cursor[0]?.slice(3)??"";
         return route.fulfill({json:[...remote].sort().filter(x=>x>after).slice(0,1).map(visit_date=>({visit_date}))});
       });
       await a.evaluate(({userId,staleDates})=>{
