@@ -5,7 +5,7 @@ import type { SavedWorkout, Workout } from "./workout-log";
 
 export type LocalWorkout = SavedWorkout & { pending?: "save" | "delete"; conflict?: boolean };
 export type Timer = { accumulated: number; runningSince: number | null };
-export type WorkoutDraft = {workout: Workout; version: number; restUntil: number; timer?: Timer; restTarget?: number; shelved?: boolean; lastSet?: string};
+export type WorkoutDraft = {workout: Workout; version: number; restUntil: number; timer?: Timer; restTarget?: number; autoPaused?: true; shelved?: boolean; lastSet?: string};
 export type DraftRecovery = {id:string; capturedAt:string; draft:WorkoutDraft};
 export type WorkoutLogState = {
   generation?: string;

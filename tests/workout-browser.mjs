@@ -117,11 +117,102 @@ async function fixture(){
   await b.goto(base+"/workouts");await reps(b).waitFor();
   await a.getByText("Synced",{exact:true}).waitFor();
   await b.getByText("Synced",{exact:true}).waitFor();
-  return {c,a,b,reps,weight,button,until,device,getSaved:()=>saved,dropSave:()=>{dropNextSave=true;}};
+  return {c,a,b,reps,weight,button,until,device,userId:user.id,getSaved:()=>saved,dropSave:()=>{dropNextSave=true;}};
 }
 try{
   await waitForServer();
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROME_PATH||undefined});
+  {
+    const {c,a,b,until,userId}=await fixture();
+    try {
+      await b.close();
+      await a.bringToFront();
+      const {draft}=await until(a,state=>!!state?.draft?.timer);
+      const started=Date.now()-360000;
+      await a.evaluate(async ({userId,started,id})=>{
+        localStorage.setItem("repmark-workout-presence:"+userId,JSON.stringify({id,runningSince:started,at:started+10000}));
+        const open=indexedDB.open("ai-gym-workout-log");
+        await new Promise((resolve,reject)=>{
+          open.onerror=reject;
+          open.onsuccess=()=>{
+            const db=open.result,tx=db.transaction("accounts","readwrite"),store=tx.objectStore("accounts");
+            const req=store.get(userId);
+            req.onsuccess=()=>{
+              const state=req.result;
+              state.draft.timer={accumulated:0,runningSince:started};
+              store.put(state,userId);
+            };
+            tx.oncomplete=()=>{db.close();resolve();};
+            tx.onabort=reject;
+          };
+        });
+      },{userId,started,id:draft.workout.id});
+      await a.evaluate(()=>window.dispatchEvent(new Event("repmark-workout-changed")));
+      await a.getByText("Workout paused while you were away.",{exact:true}).waitFor();
+      const paused=await until(a,state=>state?.draft?.autoPaused);
+      assert.deepEqual(paused.draft.timer,{accumulated:10000,runningSince:null});
+      await a.getByRole("button",{name:"Resume workout",exact:true}).click();
+      await until(a,state=>state?.draft?.timer?.runningSince>started && !state.draft.autoPaused);
+      console.log("PASS workout lifecycle reconciliation pauses at the last visible checkpoint and can resume");
+    }finally{await c.close();}
+  }
+  {
+    const {c,a,b,userId}=await fixture();
+    await b.close();
+    await a.bringToFront();
+    const staleDates=["2025-11-20","2025-12-21","2025-12-22","2025-12-23"];
+    const remote=new Set(staleDates);
+    const cleared=[];
+    try {
+      await a.route("**/api/supabase/rest/v1/gym_attendance*",async route=>{
+        const request=route.request(),params=new URL(request.url()).searchParams;
+        if(request.method()==="DELETE"){
+          assert.deepEqual(params.getAll("user_id"),["eq."+userId]);
+          assert.equal(params.getAll("visit_date").length,1);
+          const date=params.get("visit_date")?.replace(/^eq\./,"");
+          assert.ok(date && staleDates.includes(date));
+          cleared.push(date);
+          remote.delete(date);
+          return route.fulfill({status:204});
+        }
+        if(request.method()==="POST"){
+          remote.add(request.postDataJSON().visit_date);
+          return route.fulfill({status:201,json:[]});
+        }
+        const cursor=params.getAll("visit_date");
+        assert.ok(cursor.length===0 || (cursor.length===1 && cursor[0].startsWith("gt.")));
+        const after=cursor[0]?.slice(3)??"";
+        return route.fulfill({json:[...remote].sort().filter(x=>x>after).slice(0,1).map(visit_date=>({visit_date}))});
+      });
+      await a.evaluate(({userId,staleDates})=>{
+        localStorage.setItem("repmark-attendance:"+userId,JSON.stringify({visits:staleDates,pending:{
+          [staleDates[1]]:{visited:false,id:"one"},[staleDates[2]]:{visited:false,id:"two"}
+        }}));
+      },{userId,staleDates});
+      await a.goto(base+"/dashboard");
+      const hold=a.getByRole("button",{name:/Hold to mark today/});
+      await hold.click();
+      await hold.waitFor();
+      await a.waitForFunction(id=>{
+        const snap=JSON.parse(localStorage.getItem("repmark-attendance:"+id)??"{}");
+        return snap.visits?.length===2 && Object.keys(snap.pending??{}).length===0;
+      },userId);
+      assert.deepEqual([...remote].sort(),[staleDates[0],staleDates[3]]);
+      const bounds=await hold.boundingBox();
+      await a.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+      await a.mouse.down();
+      await a.getByRole("region",{name:"Today's gym attendance"}).getByText("Visit recorded",{exact:true}).first().waitFor();
+      await a.mouse.up();
+      await a.waitForFunction(({id,count})=>{
+        const snap=JSON.parse(localStorage.getItem("repmark-attendance:"+id)??"{}");
+        return snap.visits?.length===count && Object.keys(snap.pending??{}).length===0;
+      },{id:userId,count:3});
+      assert.deepEqual(cleared,staleDates.slice(1,3));
+      assert.equal(remote.size,3);
+      assert.equal(await a.getByRole("button",{name:/clear.*visit/i}).count(),0);
+      console.log("PASS date-scoped queued clears, capped attendance pages and hold-to-mark");
+    }finally{await c.close();}
+  }
   {
     const {c,a,device}=await fixture();
     try {await a.goto(base+"/activity");await verifyWalkFlow(a);}

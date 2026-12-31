@@ -208,3 +208,15 @@ test("drop reps count toward their parent set and superset exercises count separ
   assert.equal(total.sets,2);
   assert.equal(total.reps,26);
 });
+
+test("workout auto-pause triggers at five minutes without adding time away",()=>{
+  const {pauseAfterAbsence}=require("../src/lib/workout-timing.ts");
+  const draft={workout:{id:"current"},timer:{runningSince:1000,accumulated:500}};
+  const presence={id:"current",runningSince:1000,at:10000};
+  assert.equal(pauseAfterAbsence(draft,presence,309999),draft);
+  assert.deepEqual(pauseAfterAbsence(draft,presence,310000),{...draft,autoPaused:true,timer:{runningSince:null,accumulated:9500}});
+  assert.equal(pauseAfterAbsence(draft,{...presence,id:"old"},310000),draft);
+  assert.equal(pauseAfterAbsence(draft,{...presence,runningSince:500},310000),draft);
+  const paused={...draft,timer:{runningSince:null,accumulated:9500}};
+  assert.equal(pauseAfterAbsence(paused,presence,310000),paused);
+});

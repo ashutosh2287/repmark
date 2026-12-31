@@ -38,13 +38,15 @@ export function useGymAttendance(userId?: string) {
     if (!userId || !navigator.onLine || activeSyncs.has(key)) return;
     setBusy(true);
     const run = async ()=>{
-      const table = supabase.from("gym_attendance");
+      // PostgREST builders retain filters. Use a fresh builder for each request.
+      const table = () => supabase.from("gym_attendance");
       for (;;) {
         // Save the desired state so retrying after an interrupted request is safe.
         for (const [day,change] of Object.entries(read().pending)) {
+          if (!dateSchema.safeParse(day).success || day > localDate()) throw Error("Invalid queued attendance date.");
           const result = change.visited
-            ? await table.upsert({user_id:userId,visit_date:day},{onConflict:"user_id,visit_date",ignoreDuplicates:true}).abortSignal(AbortSignal.timeout(12000))
-            : await table.delete().eq("user_id",userId).eq("visit_date",day).abortSignal(AbortSignal.timeout(12000));
+            ? await table().upsert({user_id:userId,visit_date:day},{onConflict:"user_id,visit_date",ignoreDuplicates:true}).abortSignal(AbortSignal.timeout(12000))
+            : await table().delete().eq("user_id",userId).eq("visit_date",day).abortSignal(AbortSignal.timeout(12000));
           if (result.error) throw result.error;
           const latest = read();
           if (latest.pending[day]?.id!==change.id) continue;
@@ -58,13 +60,16 @@ export function useGymAttendance(userId?: string) {
         const visits: string[] = [];
         let cursor = "";
         for (;;) {
-          const query = table.select("visit_date").eq("user_id",userId).order("visit_date").limit(500);
+          const query = table().select("visit_date").eq("user_id",userId).order("visit_date").limit(500);
           if (cursor) query.gt("visit_date",cursor);
           const {data,error} = await query.abortSignal(AbortSignal.timeout(12000));
           if (error) throw error;
           visits.push(...data.map(row=>row.visit_date as string));
-          if (data.length<500) break;
-          cursor = visits.at(-1)!;
+          // A server-side row limit can return fewer than 500 rows.
+          const last = visits.at(-1);
+          if (!data.length) break;
+          if (!last || last <= cursor) throw Error("Attendance pagination did not advance.");
+          cursor = last;
         }
         const pending = read().pending;
         store({visits,pending});
@@ -94,10 +99,11 @@ export function useGymAttendance(userId?: string) {
     return ()=>{window.removeEventListener("online",sync);window.removeEventListener("focus",sync);window.removeEventListener("storage",onStorage);};
   },[key,read,sync,userId]);
 
-  function mark(day:string,visited:boolean) {
+  function mark(day:string) {
     if (!userId || !dateSchema.safeParse(day).success || day>localDate()) return;
     const latest = read();
-    store({...latest,pending:{...latest.pending,[day]:{visited,id:crypto.randomUUID()}}});
+    if (latest.pending[day]?.visited ?? latest.visits.includes(day)) return;
+    store({...latest,pending:{...latest.pending,[day]:{visited:true,id:crypto.randomUUID()}}});
     void sync();
   }
 

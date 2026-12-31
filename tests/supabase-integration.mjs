@@ -51,6 +51,15 @@ for(const account of [a,b]){
   data(await account.sdk.from("walking_activity").insert({user_id,id:randomUUID(),activity_date:payload.date,scope:"walk",mode:"manual",steps:1200,distance_m:800,duration_ms:720000,step_source:"manual",distance_source:"manual",time_zone:"UTC",walk_details:{title:"Synthetic route",sharedRoute:[{latitude:0,longitude:0,accuracy:5,timestamp:100,segment:1}]}}),"save synthetic walk");
   data(await account.sdk.from("activity_goals").insert({user_id,steps:6000,distance_m:4000}),"save synthetic activity goal");
 }
+const visitDates=["2026-11-22","2026-12-01","2026-12-20"];
+const visitRows=visitDates.map(visit_date=>({user_id:a.user.id,visit_date}));
+data(await a.sdk.from("gym_attendance").upsert(visitRows,{onConflict:"user_id,visit_date",ignoreDuplicates:true}),"mark three attendance dates");
+for(const removed of [visitDates[1],visitDates[0]]){
+  data(await a.sdk.from("gym_attendance").delete().eq("user_id",a.user.id).eq("visit_date",removed),"clear only the selected date");
+  const actual=data(await second.from("gym_attendance").select("visit_date").order("visit_date"),"reload visits on second client").map(row=>row.visit_date);
+  assert.deepEqual(actual,removed===visitDates[1]?[visitDates[0],visitDates[2],payload.date]:[visitDates[2],payload.date]);
+}
+assert.equal(data(await b.sdk.from("gym_attendance").select("visit_date"),"other account attendance").length,1);
 assert.deepEqual(data(await b.sdk.from("walking_activity").select("id,walk_details").eq("user_id",a.user.id),"walking owner isolation"),[]);
 const bucket="profile-photos";
 const objectPath=a.user.id+"/"+randomUUID()+".jpg";

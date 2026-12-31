@@ -1,5 +1,6 @@
 "use client";
 
+import HoldVisit from "@/components/HoldVisit";
 import { useId, useState, type KeyboardEvent } from "react";
 import { localDate, type Workout } from "@/lib/workout-log";
 
@@ -8,7 +9,7 @@ const weekdays = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const mondayOffset = (day:Date) => (day.getDay()+6)%7;
 
 export default function GymAttendance({visits,workouts,onMark,compact=false}: {
-  visits: Set<string>; workouts?: Workout[]; onMark: (date:string,visited:boolean)=>void; compact?: boolean;
+  visits: Set<string>; workouts?: Workout[]; onMark: (date:string)=>void; compact?: boolean;
 }) {
   const titleId=useId();
   const today = localDate();
@@ -71,7 +72,7 @@ export default function GymAttendance({visits,workouts,onMark,compact=false}: {
     <div className="gym-attendance-legend text-xs text-zinc-400"><span><i data-visited="true"/> Gym visit</span><span><i/> No visit recorded</span></div>
     <div className="gym-attendance-details">
       <div><p className="font-semibold">{dateLabel(selected)}</p><p className="text-sm text-zinc-400">{visits.has(selected)?"Gym visit recorded":"No visit recorded"}</p>{selectedWorkouts && <p className="text-sm text-zinc-400">{selectedWorkouts.length? selectedWorkouts.map(workout=>workout.title).join(" · ") : "No workouts logged"}</p>}</div>
-      <button type="button" className={visits.has(selected)?"gym-secondary":"gym-primary"} onClick={()=>onMark(selected,!visits.has(selected))}>{visits.has(selected)?"Clear gym visit":"Mark gym visit"}</button>
+      <HoldVisit key={selected} recorded={visits.has(selected)} today={selected===today} onMark={()=>onMark(selected)}/>
     </div>
   </section>;
 }
