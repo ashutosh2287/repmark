@@ -2,6 +2,9 @@
 
 import HoldVisit from "@/components/HoldVisit";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { elapsed, formatTime } from "@/lib/workout-timing";
+import { workoutStorageChanged } from "@/lib/use-workout-presence";
 import { useAccountProfile } from "@/components/AccountProfile";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import InstallRepmark from "@/components/InstallRepmark";
@@ -13,11 +16,21 @@ import TrainingOverview,{type CameraRecord} from "@/components/TrainingOverview"
 import { combineTrainingSummaries,summarizeTrainingSession,type TrainingSummary } from "@/lib/training-totals";
 import { sameValue } from "@/lib/workout-merge";
 import { localDate } from "@/lib/workout-log";
-import { workoutStorage,updateWorkoutStorage, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
+import { workoutStorage,updateWorkoutStorage,newTimedWorkout,type WorkoutDraft, type LocalWorkout, type WorkoutLogState } from "@/lib/workout-storage";
 
 export default function DashboardPage() {
   const session=useSession();
   return session ? <Dashboard key={session.user.id} userId={session.user.id} token={session.access_token} displayName={session.user.user_metadata?.full_name}/> : null;
+}
+
+function DraftTime({timer}:{timer:NonNullable<WorkoutDraft["timer"]>}) {
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{
+    if(timer.runningSince===null)return;
+    const id=window.setInterval(()=>{if(!document.hidden)setNow(Date.now());},1000);
+    return ()=>window.clearInterval(id);
+  },[timer.runningSince]);
+  return <>{formatTime(elapsed(timer,now))}</>;
 }
 
 function Dashboard({userId,token,displayName}:{userId:string;token:string;displayName?:string}) {
@@ -32,14 +45,26 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
   const [workouts,setWorkouts]=useState<TrainingSummary[]>([]);
   const [workoutLoading,setWorkoutLoading]=useState(true);
   const [workoutError,setWorkoutError]=useState("");
-  const [hasDraft,setHasDraft]=useState(false);
+  const router=useRouter();
+  const [draft,setDraft]=useState<WorkoutDraft | null>(null);
+  const [opening,setOpening]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    const refreshDraft=()=>void workoutStorage<WorkoutLogState|undefined>(userId,"get")
+      .then(state=>{if(active)setDraft(state?.draft??null);}).catch(()=>{});
+    const bus=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("repmark-workout:"+userId):null;
+    if(bus)bus.onmessage=refreshDraft;
+    window.addEventListener(workoutStorageChanged,refreshDraft);
+    window.addEventListener("focus",refreshDraft);
+    return ()=>{active=false;bus?.close();window.removeEventListener(workoutStorageChanged,refreshDraft);window.removeEventListener("focus",refreshDraft);};
+  },[userId]);
   useEffect(()=>{
     const controller=new AbortController();
     async function load(){
       const stored=await workoutStorage<WorkoutLogState|undefined>(userId,"get").catch(()=>undefined);
       if(controller.signal.aborted)return;
       const local:LocalWorkout[]=stored?.entries??[];
-      setHasDraft(!!stored?.draft);
+      setDraft(stored?.draft??null);
       const completed=(rows:typeof local)=>rows.filter(r=>r.pending!=="delete"&&r.workout.kind==="session").map(r=>summarizeTrainingSession(r.workout));
       if(stored){setWorkouts(completed(local));setWorkoutLoading(false);}
       try {
@@ -92,6 +117,25 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
     void load();return ()=>controller.abort();
   },[token,refresh]);
 
+  async function openWorkout() {
+    if(opening)return;
+    setOpening(true);
+    try {
+      const state=await updateWorkoutStorage(userId,latest=>{
+        const current=latest.draft;
+        const resume=current && current.workout.id===draft?.workout.id && (current.shelved || current.timer?.runningSince===null);
+        return {...latest,generation:latest.generation??crypto.randomUUID(),draft:current
+          ? (resume ? {...current,shelved:false,autoPaused:undefined,timer:current.timer && {...current.timer,runningSince:current.timer.runningSince??Date.now()}} : current)
+          : newTimedWorkout()};
+      });
+      try{sessionStorage.setItem("repmark-open-exercise:"+userId,state.draft!.workout.id);}catch{}
+      window.dispatchEvent(new Event(workoutStorageChanged));
+      if(typeof BroadcastChannel!=="undefined"){const bus=new BroadcastChannel("repmark-workout:"+userId);bus.postMessage("changed");bus.close();}
+      router.push("/workouts");
+    }catch{setWorkoutError("Could not open your workout on this device. Open Workout Log to retry.");}
+    finally{setOpening(false);}
+  }
+
   async function discardWorkout() {
     if(!userId)return;
     try {
@@ -102,7 +146,7 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
         return {...state,draft:null};
       });
       if(typeof BroadcastChannel!=="undefined"){const bus=new BroadcastChannel("repmark-workout:"+userId);bus.postMessage("changed");bus.close();}
-      setHasDraft(false);
+      setDraft(null);
     } catch { setWorkoutError("Could not discard the workout. Please try again."); }
   }
 
@@ -131,14 +175,21 @@ function Dashboard({userId,token,displayName}:{userId:string;token:string;displa
     <div className="space-y-6">
       <div><div className="text-xs font-semibold text-zinc-400 mb-2">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div><h1 className="gym-title">Welcome back, {name}.</h1><p className="gym-subtitle">Here&apos;s your training progress.</p></div>
       <section className="gym-card gym-attendance-check-in" aria-label="Today's gym attendance">
-        <div><h2>Gym attendance today</h2><p className="gym-subtitle" role="status">{visitedToday ? "Visit recorded" : "No visit recorded today"}</p></div>
-        <HoldVisit key={today} recorded={visitedToday} today onMark={()=>mark(today)}/>
+        <div><h2>{draft?.workout.title || (todayCount ? "Today’s training" : "Gym attendance today")}</h2>
+          <p className="gym-subtitle" role="status">{draft?.autoPaused ? "Paused while you were away" : draft?.shelved ? "Saved for later" : draft?.timer ? (draft.timer.runningSince===null?"Workout paused":"Workout in progress") : visitedToday ? "Visit recorded" : "No visit recorded today"}
+          {draft?.timer && <> · <DraftTime timer={draft.timer}/></>}
+          {!draft && todayCount>0 && <> · {formatTime(workouts.filter(w=>w.date===today).reduce((total,w)=>total+w.time,0))} · {workouts.filter(w=>w.date===today).reduce((total,w)=>total+w.total[1],0)} working sets</>}</p></div>
+        {draft && <button className="gym-primary" onClick={openWorkout} disabled={opening}>{draft.shelved || draft.timer?.runningSince===null ? "Resume workout" : draft.timer ? "Continue workout" : "Continue editing"}</button>}
+        {!draft && todayCount>0 && <Link href="/workouts" className="gym-primary">View today’s workout</Link>}
+        {!visitedToday && <HoldVisit key={today} recorded={false} today onMark={()=>mark(today)}/>}
+        {!draft && <button className={visitedToday && !todayCount?"gym-primary":"gym-secondary"} onClick={openWorkout} disabled={opening}>Start workout</button>}
+        {draft && <details><summary>Workout options</summary><button className="gym-secondary" onClick={discardWorkout}>Discard workout</button></details>}
         <AttendanceSyncStatus/>
       </section>
       {(workoutError||error) && <div role="status" className="gym-card flex flex-wrap items-center gap-2">{[workoutError,error].filter(Boolean).join(" ")} <button className="gym-secondary" onClick={()=>setRefresh(v=>v+1)}>Retry</button></div>}
       <TrainingOverview workouts={workouts} camera={history} loading={workoutLoading} cameraLoading={loading} cameraError={!!error}/>
       <ActivityOverview userId={userId}/>
-      <section className="gym-card gym-hero"><div className="max-w-md"><h2 className="!text-3xl">Ready for your next workout?</h2><p className="text-zinc-300 mt-2 mb-5">Log sets, reps, weight and time in your daily workout history.</p><div className="flex flex-wrap gap-2"><Link className="gym-primary" href="/workouts">{hasDraft ? "Resume workout →" : "Log workout →"}</Link>{hasDraft && <button className="gym-secondary" onClick={discardWorkout}>Discard workout</button>}<Link className="gym-secondary" href="/form-coach">Open Form Trainer</Link></div><InstallRepmark/>{!!todayCount && <p className="mt-3 text-sm text-zinc-400">{todayCount} {todayCount===1?"workout":"workouts"} logged today</p>}</div></section>
+      <div className="flex flex-wrap gap-3"><Link className="gym-secondary" href="/form-coach">Open Form Trainer</Link><InstallRepmark/></div>
       <div className="gym-dashboard-layout grid lg:grid-cols-[1.6fr_1fr] gap-4">
         <section className="gym-card"><h2>Weekly activity</h2><p className="gym-subtitle">Reps recorded over the last 7 days</p><div className="h-48 flex items-end gap-3 mt-6 border-b border-zinc-700 pb-2">{days.map((day,index) => <div key={index} className="gym-chart-column flex-1 h-full flex flex-col justify-end items-center gap-2 min-w-0"><span className="text-xs text-zinc-300"><AnimatedNumber value={day.value} /></span><div className="gym-chart-bar w-full max-w-12 rounded-t-md bg-orange-500" title={day.label + ": " + day.value + " reps"} style={{height: Math.max(3, day.value/maxReps*75)+"%"}}/><span className="text-xs text-zinc-400">{day.label}</span></div>)}</div></section>
         <section className="gym-card"><h2>Next milestone</h2><p className="gym-subtitle">Keep building consistency</p><div className="gym-metric mt-6"><AnimatedNumber value={totalReps}/><span className="text-xl text-zinc-400"> / {nextMilestone}</span></div><p className="text-sm text-zinc-400 mt-1">Reps completed</p><div className="h-2 bg-zinc-800 rounded-full overflow-hidden mt-5"><div className="gym-progress-fill h-full bg-orange-500 rounded-full" style={{width: Math.min(100,totalReps/nextMilestone*100)+"%"}}/></div><p className="text-sm text-zinc-400 mt-3">{Math.max(0,nextMilestone-totalReps)} reps to go</p></section>

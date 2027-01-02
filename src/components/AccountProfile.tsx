@@ -14,9 +14,11 @@ function parseProfile(row: Profile): Profile {
   return { ...row, fitness_profile: result.success ? result.data : {} };
 }
 
+export type ProfileSection = "Daily movement" | "Account" | "Body details" | "Goals & activity";
+
 const AccountContext = createContext<{
   profile: Profile | null; error: string; photo: string; open: boolean;
-  setOpen: (value: boolean) => void; reload: () => Promise<void>;
+  initialSection: ProfileSection; setOpen: (value: boolean, section?:ProfileSection) => void; reload: () => Promise<void>;
   save: (version: number, patch: ProfileUpdate) => Promise<Profile>;
 }>(null);
 
@@ -27,7 +29,12 @@ export default function AccountProfile({ children }: { children: ReactNode }) {
   const [row, setRow] = useState<Profile | null>(null);
   const [error, setError] = useState("");
   const [avatar, setAvatar] = useState<{path:string;url:string} | null>(null);
-  const [open,setOpen] = useState(false);
+  const [open,setVisible] = useState(false);
+  const [initialSection,setInitialSection]=useState<ProfileSection>("Account");
+  function setOpen(value:boolean,section:ProfileSection="Account"){
+    if(value)setInitialSection(section);
+    setVisible(value);
+  }
   const request = useRef(0);
   const profile = row?.id === id ? row : null;
   const path = profile?.avatar_path;
@@ -78,5 +85,5 @@ export default function AccountProfile({ children }: { children: ReactNode }) {
     return saved;
   }
 
-  return <AccountContext.Provider value={{profile,error,photo:path && avatar?.path===path ? avatar.url : "",open,setOpen,reload,save}}>{children}</AccountContext.Provider>;
+  return <AccountContext.Provider value={{profile,error,photo:path && avatar?.path===path ? avatar.url : "",open,setOpen,initialSection,reload,save}}>{children}</AccountContext.Provider>;
 }

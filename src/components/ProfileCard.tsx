@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { useSession } from "@supabase/auth-helpers-react";
-import { useAccountProfile } from "@/components/AccountProfile";
+import { useAccountProfile, type ProfileSection } from "@/components/AccountProfile";
 import { AttendanceSyncStatus, useAttendance } from "@/components/AttendanceProvider";
 import DailyMovement from "./DailyMovement";
 import GymAttendance from "@/components/GymAttendance";
@@ -43,16 +43,16 @@ async function resizePhoto(file: File) {
   }
 }
 
-type Section = "Daily movement" | "Account" | "Body details" | "Goals & activity";
+
 
 export default function ProfileCard({ onClose, onSignOut,onClearDevice,onDeleted }: { onClose: () => void; onSignOut: () => Promise<void>; onClearDevice:()=>Promise<void>; onDeleted:()=>Promise<void> }) {
   const session = useSession();
   const user = session?.user;
-  const {profile,photo,error:loadError,reload,save} = useAccountProfile();
+  const {profile,photo,initialSection,error:loadError,reload,save} = useAccountProfile();
   const {visits,mark} = useAttendance();
   const dialog = useRef<HTMLDialogElement>(null);
   const reducedMotion = useReducedMotion();
-  const [section,setSection] = useState<Section>("Account");
+  const [section,setSection] = useState<ProfileSection>(initialSection);
   const [name,setName] = useState("");
   const [fitness,setFitness] = useState<FitnessProfile>({});
   const [version,setVersion] = useState<number | null>(null);
@@ -173,7 +173,11 @@ export default function ProfileCard({ onClose, onSignOut,onClearDevice,onDeleted
       const result=await save(version,{full_name:name.trim(),fitness_profile:checked.data,avatar_path:avatarPath});
       setVersion(result.profile_version);
       setPicture(undefined);
-      setSaved("Profile saved.");
+      const changes=[];
+      if(name.trim()!==profile.full_name)changes.push("display name");
+      if(avatarPath!==profile.avatar_path)changes.push("profile photo");
+      if(JSON.stringify(checked.data)!==JSON.stringify(profile.fitness_profile))changes.push("training details");
+      setSaved(changes.length ? "Saved your "+changes.join(" and ")+".":"Profile saved.");
       if (profile.avatar_path && profile.avatar_path!==avatarPath) {
         const {error}=await bucket.remove([profile.avatar_path]);
         if (error) setSaved("Profile saved. The previous photo could not be removed from private storage.");

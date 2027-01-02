@@ -43,6 +43,7 @@ export default function NutritionPage() {
   const [mealCount, setMealCount] = useState(3);
   const [planPreferences, setPlanPreferences] = useState<{ vegetarian: boolean; mealCount: number } | null>(null);
   const [alternative, setAlternative] = useState(0);
+  const openedDailyPlan=useRef<string|null>(null);
   const [saved, setSaved] = useState<SavedPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -213,6 +214,20 @@ export default function NutritionPage() {
     setMessage("Saved plan loaded."); setError("");
   }
 
+  useEffect(()=>{
+    if(!userId || loadedProfileUser!==userId || loading || !profile || openedDailyPlan.current===userId+date)return;
+    openedDailyPlan.current=userId+date;
+    if(editingRef.current || nutrition || plan)return;
+    const item=saved.find(row=>new Date(row.created_at).toLocaleDateString("en-CA")===date);
+    if(!item?.plan?.inputs || !item.plan.nutrition || !Array.isArray(item.plan.meals))return;
+    setCalculatedForm(item.plan.inputs);
+    setCalculationVersion(item.plan.calculationVersion || 1);
+    setNutrition(item.plan.nutrition);
+    setPlan({items:item.plan.meals,totals:item.plan.totals});
+    setVegetarian(item.veg_only);setMealCount(item.meals_count);
+    setPlanPreferences({vegetarian:item.veg_only,mealCount:item.meals_count});
+  },[userId,loadedProfileUser,loading,profile,date,saved,nutrition,plan]);
+
   async function remove(item: SavedPlan) {
     if (!window.confirm("Delete this saved meal plan?")) return;
     const { error } = await supabase.from("meal_plans").delete().eq("id", item.id).eq("user_id", userId!);
@@ -257,12 +272,35 @@ export default function NutritionPage() {
     <div><h1 className="gym-title">Nutrition</h1><p className="gym-subtitle">Set your daily targets and plan meals around your training goals.</p></div>
     {process.env.NODE_ENV === "development" && <NutritionModelCheck/>}
     {error && <div className="gym-error" role="alert">{error}</div>}{message && <div role="status" className="gym-card !border-emerald-700 text-emerald-300">{message}</div>}
-    <div className="gym-nutrition-layout">
+    <div className="gym-nutrition-layout" data-calculated={!!nutrition}>
+    {plan && nutrition && <section className="gym-card gym-nutrition-plan">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h2>Today&apos;s meal plan</h2><p className="gym-subtitle">Suggested meal portions and estimated nutritional values</p></div>
+        <div className="flex flex-wrap gap-2"><button className="gym-secondary" onClick={()=>void download().catch(()=>setError("Could not export the meal plan. Try again."))}>Export PDF</button><button className="gym-primary" disabled={saving || planStale} aria-busy={saving} onClick={save}>{saving?"Saving…":"Save plan"}</button></div>
+      </div>
+      {planStale && <p role="status" className="text-orange-300 text-sm mt-4">Your inputs or meal preferences changed. Generate a new plan to save it with those settings.</p>}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-5">
+        {[
+          ["Calories",nutrition.targetCal,plan.totals.kcal,"kcal"],
+          ["Protein",nutrition.proteinG,plan.totals.protein,"g"],
+          ["Carbs",nutrition.carbsG,plan.totals.carbs,"g"],
+          ["Fat",nutrition.fatsG,plan.totals.fats,"g"],
+        ].map(([label,target,actual,unit])=>{
+          const delta = Math.round((Number(actual) - Number(target))*10)/10;
+          const near = Math.abs(delta) <= Math.max(1, Number(target)*.1);
+          return <div key={label} className="rounded-lg bg-zinc-900 border border-zinc-800 p-3"><p className="text-xs text-zinc-400">{label}</p><p className="text-xl font-bold mt-1">{actual}<span className="text-xs font-normal text-zinc-400"> / {target} {unit}</span></p><p className={`text-xs mt-1 ${near?"text-emerald-300":"text-orange-300"}`}>{delta===0?"Target matched":`${Math.abs(delta)} ${unit} ${delta>0?"above":"below"} target`}</p><div className="gym-macro-track"><div className="gym-progress-fill h-full rounded-full" style={{width:Math.min(100,Number(actual)/Math.max(1,Number(target))*100)+"%",background:near?"#34d399":"#f97316"}}/></div></div>;
+        })}
+      </div>
+      <div className="mt-5 flex justify-between text-sm"><span>Calories marked eaten</span><span className="text-orange-300"><AnimatedNumber value={consumed}/> / {nutrition.targetCal} kcal</span></div>
+      <div className="h-2 bg-zinc-800 rounded-full mt-2"><div className="gym-progress-fill h-full rounded-full bg-orange-500" style={{width:Math.min(100,consumed/Math.max(1,nutrition.targetCal)*100)+"%"}}/></div>
+      <div className="grid sm:grid-cols-2 gap-3 mt-5">{plan.items.map((meal,index)=><div key={index} className={`gym-meal-card rounded-xl border border-zinc-700 p-4 ${eaten.includes(index)?"is-eaten":""}`}><div className="flex justify-between gap-2"><span className="text-xs font-semibold text-orange-400">{mealLabel(meal)}</span><span className="text-sm text-zinc-300">{meal.kcal} kcal</span></div><h3 className="font-bold mt-2">{meal.name}</h3><p className="text-xs text-zinc-400 mt-2">P {meal.protein}g · C {meal.carbs}g · F {meal.fats}g</p>{meal.ingredients && <details className="mt-3 text-xs text-zinc-400"><summary className="cursor-pointer text-zinc-200">Ingredient weights · {meal.fiber}g fiber</summary><ul className="mt-2 space-y-1">{meal.ingredients.map(({food,grams})=><li key={food}><a href={"https://fdc.nal.usda.gov/food-details/"+FOODS[food].fdcId+"/nutrients"} target="_blank" rel="noreferrer" className="underline">{FOODS[food].label}</a> · {grams} g</li>)}</ul></details>}<label className="flex items-center gap-2 text-sm mt-4"><input type="checkbox" checked={eaten.includes(index)} onChange={()=>toggleMeal(index)}/> Mark as eaten</label></div>)}</div>
+      <p className="mt-4 text-xs text-zinc-500">{typeof plan.totals.fiber === "number" && <>Planned fiber: {plan.totals.fiber} g{nutrition.fiberG ? " / "+nutrition.fiberG+" g target" : ""}. </>}Ingredient reference: <a href="https://fdc.nal.usda.gov/download-datasets/" className="underline" target="_blank" rel="noreferrer">USDA FoodData Central</a>. Values vary by brand, preparation and portion size.</p>
+    </section>}
       <section className="gym-card gym-nutrition-inputs">
         <h2>Your nutrition profile</h2>
-        {fitness && Object.keys(fitness).length ? <p className="gym-subtitle">{[fitness.age && `Age ${fitness.age}`, fitness.sex && (fitness.sex==="other"?"Unspecified sex for calculation":fitness.sex==="male"?"Male":"Female"), fitness.heightCm && `${Math.round(heightUnit==="in"?fitness.heightCm/2.54:fitness.heightCm)} ${heightUnit}`, fitness.weightKg && `${formatWeight(fitness.weightKg,weightUnit)} ${weightUnit}`, fitness.activity && activityLabels[fitness.activity]].filter(Boolean).join(" · ")}{fitness.goals?.length ? <><br/>{fitness.goals.map(goal=>nutritionGoalLabels[goal]).join(", ")}{fitness.goalWeightKg && ` · Target ${formatWeight(fitness.goalWeightKg,weightUnit)} ${weightUnit}`}{fitness.goalWeeks && ` in ${fitness.goalWeeks} weeks`}</> : null}</p> : <p className="gym-subtitle">Add your details for a personal estimate.</p>}
+        {fitness && Object.keys(fitness).length ? <p className="gym-subtitle">{[fitness.age && `Age ${fitness.age}`, fitness.sex && (fitness.sex==="other"?"Unspecified sex for calculation":fitness.sex==="male"?"Male":"Female"), fitness.heightCm && `${Math.round(heightUnit==="in"?fitness.heightCm/2.54:fitness.heightCm)} ${heightUnit}`, fitness.weightKg && `${formatWeight(fitness.weightKg,weightUnit)} ${weightUnit}`, fitness.activity && activityLabels[fitness.activity]].filter(Boolean).join(" · ")}{fitness.goals?.length ? <><br/>{fitness.goals.map(goal=>nutritionGoalLabels[goal]).join(", ")}{fitness.goalWeightKg && ` · Target ${formatWeight(fitness.goalWeightKg,weightUnit)} ${weightUnit}`}{fitness.goalWeeks && ` in ${fitness.goalWeeks} weeks`}</> : null}</p> : <p className="gym-subtitle">Set up your age, height, weight, activity level and goals to calculate daily targets.</p>}
         <div className="gym-inline-actions"><button type="button" className="gym-primary" aria-expanded={editingInputs} aria-controls="nutrition-inputs" onClick={()=>{editingRef.current=!editingInputs;setEditingInputs(!editingInputs);}}>{editingInputs?"Hide inputs":nutrition?"Edit calculation":"Set up targets"}</button>
-          <button type="button" className="gym-secondary" onClick={()=>setOpen(true)}>Edit profile</button></div>
+          <button type="button" className="gym-secondary" onClick={()=>setOpen(true,"Body details")}>Edit profile</button></div>
         {profile && profile.profile_version!==inputVersion && <div className="mt-4"><p className="gym-subtitle" role="status">Your saved profile has newer details.</p><button type="button" className="gym-secondary mt-2" onClick={()=>{
           setForm(current=>calculatorProfile(current,profile.fitness_profile));setInputVersion(profile.profile_version);
           setHeightUnit(profile.fitness_profile.heightUnit??"cm");setWeightUnit(profile.fitness_profile.weightUnit??"kg");setError("");
@@ -329,37 +367,14 @@ export default function NutritionPage() {
           </> : <p className="text-zinc-400 mt-5">Calculate your profile to see estimated calorie and macro targets.</p>}
         </section>
         <section className="gym-card gym-nutrition-meals space-y-4">
-          <h2>Meal preferences</h2>
+          <details className="gym-disclosure"><summary>Meal preferences</summary><div className="grid gap-3 pt-3">
           <label className="gym-field">Meals per day<AnimatedSelect label="Meals per day" value={mealCount} onValueChange={selectedValue =>setMealCount(Number(selectedValue))}><option value={2}>2 meals</option><option value={3}>3 meals</option><option value={4}>4 meals</option></AnimatedSelect></label>
           <label className="flex gap-2 items-center text-sm text-zinc-300"><input type="checkbox" checked={vegetarian} onChange={e=>setVegetarian(e.target.checked)}/> Vegetarian only</label>
-          <p className="text-xs text-zinc-400">The planner uses gram-based USDA food data and balances calories, macros and fiber using adjustable portions.</p>
+          <p className="text-xs text-zinc-400">The planner uses gram-based USDA food data and balances calories, macros and fiber using adjustable portions.</p></div></details>
           <button className="gym-primary w-full" disabled={!nutrition || targetsStale} onClick={()=>generatePlan()}>Generate meal plan</button>
           {plan && !planStale && <button className="gym-secondary w-full" onClick={()=>generatePlan(alternative+1)}>Try another meal combination</button>}
         </section>
     </div>
-    {plan && nutrition && <section className="gym-card">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h2>Today&apos;s meal plan</h2><p className="gym-subtitle">Suggested meal portions and estimated nutritional values</p></div>
-        <div className="flex flex-wrap gap-2"><button className="gym-secondary" onClick={download}>Export PDF</button><button className="gym-primary" disabled={saving || planStale} aria-busy={saving} onClick={save}>{saving?"Saving…":"Save plan"}</button></div>
-      </div>
-      {planStale && <p role="status" className="text-orange-300 text-sm mt-4">Your inputs or meal preferences changed. Generate a new plan to save it with those settings.</p>}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-5">
-        {[
-          ["Calories",nutrition.targetCal,plan.totals.kcal,"kcal"],
-          ["Protein",nutrition.proteinG,plan.totals.protein,"g"],
-          ["Carbs",nutrition.carbsG,plan.totals.carbs,"g"],
-          ["Fat",nutrition.fatsG,plan.totals.fats,"g"],
-        ].map(([label,target,actual,unit])=>{
-          const delta = Math.round((Number(actual) - Number(target))*10)/10;
-          const near = Math.abs(delta) <= Math.max(1, Number(target)*.1);
-          return <div key={label} className="rounded-lg bg-zinc-900 border border-zinc-800 p-3"><p className="text-xs text-zinc-400">{label}</p><p className="text-xl font-bold mt-1">{actual}<span className="text-xs font-normal text-zinc-400"> / {target} {unit}</span></p><p className={`text-xs mt-1 ${near?"text-emerald-300":"text-orange-300"}`}>{delta===0?"Target matched":`${Math.abs(delta)} ${unit} ${delta>0?"above":"below"} target`}</p><div className="gym-macro-track"><div className="gym-progress-fill h-full rounded-full" style={{width:Math.min(100,Number(actual)/Math.max(1,Number(target))*100)+"%",background:near?"#34d399":"#f97316"}}/></div></div>;
-        })}
-      </div>
-      <div className="mt-5 flex justify-between text-sm"><span>Calories marked eaten</span><span className="text-orange-300"><AnimatedNumber value={consumed}/> / {nutrition.targetCal} kcal</span></div>
-      <div className="h-2 bg-zinc-800 rounded-full mt-2"><div className="gym-progress-fill h-full rounded-full bg-orange-500" style={{width:Math.min(100,consumed/Math.max(1,nutrition.targetCal)*100)+"%"}}/></div>
-      <div className="grid sm:grid-cols-2 gap-3 mt-5">{plan.items.map((meal,index)=><div key={index} className={`gym-meal-card rounded-xl border border-zinc-700 p-4 ${eaten.includes(index)?"is-eaten":""}`}><div className="flex justify-between gap-2"><span className="text-xs font-semibold text-orange-400">{mealLabel(meal)}</span><span className="text-sm text-zinc-300">{meal.kcal} kcal</span></div><h3 className="font-bold mt-2">{meal.name}</h3><p className="text-xs text-zinc-400 mt-2">P {meal.protein}g · C {meal.carbs}g · F {meal.fats}g</p>{meal.ingredients && <details className="mt-3 text-xs text-zinc-400"><summary className="cursor-pointer text-zinc-200">Ingredient weights · {meal.fiber}g fiber</summary><ul className="mt-2 space-y-1">{meal.ingredients.map(({food,grams})=><li key={food}><a href={"https://fdc.nal.usda.gov/food-details/"+FOODS[food].fdcId+"/nutrients"} target="_blank" rel="noreferrer" className="underline">{FOODS[food].label}</a> · {grams} g</li>)}</ul></details>}<label className="flex items-center gap-2 text-sm mt-4"><input type="checkbox" checked={eaten.includes(index)} onChange={()=>toggleMeal(index)}/> Mark as eaten</label></div>)}</div>
-      <p className="mt-4 text-xs text-zinc-500">{typeof plan.totals.fiber === "number" && <>Planned fiber: {plan.totals.fiber} g{nutrition.fiberG ? " / "+nutrition.fiberG+" g target" : ""}. </>}Ingredient reference: <a href="https://fdc.nal.usda.gov/download-datasets/" className="underline" target="_blank" rel="noreferrer">USDA FoodData Central</a>. Values vary by brand, preparation and portion size.</p>
-    </section>}
     <section className="gym-card"><h2>Saved meal plans</h2><div className="divide-y divide-zinc-800 mt-3">{loading ? <p className="text-zinc-400 flex items-center gap-2"><LoadingDots/> Loading…</p> : saved.length===0 ? <p className="text-zinc-400 py-3">Your saved plans will appear here.</p> : saved.map(item=><div key={item.id} className="py-3 flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold">{item.label || "Meal plan"}</p><p className="text-xs text-zinc-400">{new Date(item.created_at).toLocaleDateString()} · {item.target_calories} kcal</p></div><div className="flex gap-2"><button className="gym-secondary" onClick={()=>restore(item)}>Load</button><button className="gym-secondary" onClick={()=>remove(item)}>Delete</button></div></div>)}</div></section>
   </div>;
 }

@@ -269,3 +269,31 @@
     :is(.gym-history-day,.gym-history-workout)[open]::details-content { block-size: auto; }
   }
 }
+
+/* Keep the transition on the destination, so every card is ready to read. */
+.gym-page-enter .gym-card { animation: none; }
+.gym-page-enter { animation-duration: 160ms; }
+.gym-editor-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .6rem; }
+.gym-workout-save { gap: .6rem; }
+.gym-history-tags { overflow-wrap: anywhere; }
+.gym-nutrition-plan { grid-column: 1 / -1; }
+.gym-form-controls[data-running="true"] { display: flex; flex-direction: column; gap: 1rem; }
+.gym-form-controls[data-running="true"] > section:first-child { order: 1; }
+@media (max-width: 767px) {
+  .gym-nutrition-layout { grid-template-columns: minmax(0,1fr); }
+  .gym-nutrition-layout[data-calculated="false"] .gym-nutrition-inputs { grid-row: 1; }
+  .gym-nutrition-layout[data-calculated="false"] .gym-nutrition-targets { grid-row: auto; }
+  .gym-nutrition-plan { grid-row: 2; }
+  .gym-workout-save > button { flex: 1; width: auto; }
+  .gym-set-editor input, .gym-coach-composer textarea { scroll-margin-block: 5rem 9rem; }
+  .gym-coach-composer { position: sticky; bottom: calc(4.5rem + env(safe-area-inset-bottom)); background: inherit; }
+  .gym-coach-shell:focus-within .gym-coach-scroll { min-height: 6rem; max-height: min(42dvh, 22rem); }
+  .gym-app:has(.gym-set-editor input:focus) .gym-workout-save { position: static; }
+}
+@media (min-width: 768px) {
+  .gym-nutrition-layout:has(.gym-nutrition-plan) { grid-template-areas: "targets inputs" "plan plan" "prefs prefs"; }
+  .gym-nutrition-layout:has(.gym-nutrition-plan) .gym-nutrition-targets { grid-area: targets; }
+  .gym-nutrition-layout:has(.gym-nutrition-plan) .gym-nutrition-inputs { grid-area: inputs; }
+  .gym-nutrition-layout:has(.gym-nutrition-plan) .gym-nutrition-plan { grid-area: plan; }
+  .gym-nutrition-layout:has(.gym-nutrition-plan) .gym-nutrition-meals { grid-area: prefs; }
+}
