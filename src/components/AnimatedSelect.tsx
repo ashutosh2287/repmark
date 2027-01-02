@@ -66,10 +66,13 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
     setOpen(true);
   }
 
-  function choose(option: Option) {
+  function choose(option: Option, fromPointer=false) {
     if (option.disabled) return;
     onValueChange(option.value);
     close();
+    if(fromPointer && editable && window.matchMedia("(pointer: coarse)").matches){
+      anchor.current?.querySelector("input")?.blur();
+    }
   }
 
   useLayoutEffect(() => {
@@ -180,9 +183,9 @@ export default function AnimatedSelect({ value, onValueChange, children, disable
       {expanded && placement && <motion.div ref={list} id={listId} role="listbox" aria-label={label ?? "Available options"} className="gym-select-menu" key="menu"
         style={{ left: placement.left, width: placement.width, top: placement.top, bottom: placement.bottom, maxHeight: placement.maxHeight, transformOrigin: `${placement.originX}px ${placement.above ? "100%" : "0%"}` }}
         initial={reducedMotion ? false : { opacity: 0, scale: .94, y: placement.above ? 4 : -4 }} animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: .96, y: placement.above ? 3 : -3 }} transition={{ duration: reducedMotion ? 0 : .18, ease: [0.22, 1, 0.36, 1] }}>
+        exit={reducedMotion ? { opacity: 0, pointerEvents:"none" } : { opacity: 0, pointerEvents:"none", scale: .96, y: placement.above ? 3 : -3 }} transition={{ duration: reducedMotion ? 0 : .18, ease: [0.22, 1, 0.36, 1] }}>
         {visible.map((option, index) => <div key={option.value} id={`${listId}-${index}`} data-index={index} role="option" aria-selected={String(value) === option.value} aria-disabled={option.disabled || undefined}
-          className="gym-select-option" data-active={active === index} onMouseDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); event.stopPropagation(); choose(option); }}>
+          className="gym-select-option" data-active={active === index} onMouseDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); event.stopPropagation(); choose(option,true); }}>
           <span>{option.label}</span>{String(value) === option.value && <span aria-hidden="true" className="gym-select-check">✓</span>}
         </div>)}
         {!visible.length && <p className="gym-select-empty" role="status">{emptyMessage ?? "No matching exercises. You can enter your own name."}</p>}
