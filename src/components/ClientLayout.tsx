@@ -43,6 +43,30 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     }
   }, [isPublic, isLoading, session, connectionError]);
 
+  useEffect(()=>{
+    const root=document.documentElement;
+    const viewport=window.visualViewport;
+    const height=()=>viewport?.height??window.innerHeight;
+    let baseline=height(),width=window.innerWidth;
+    function update(){
+      if(width!==window.innerWidth){width=window.innerWidth;baseline=height();}
+      const editing=document.activeElement?.matches('input:not([type="checkbox"]):not([type="radio"]),textarea');
+      if(!editing)baseline=height();
+      root.toggleAttribute("data-repmark-keyboard",!!editing && baseline-height()>120);
+    }
+    window.addEventListener("resize",update);
+    viewport?.addEventListener("resize",update);
+    document.addEventListener("focusin",update);
+    document.addEventListener("focusout",update);
+    return ()=>{
+      window.removeEventListener("resize",update);
+      viewport?.removeEventListener("resize",update);
+      document.removeEventListener("focusin",update);
+      document.removeEventListener("focusout",update);
+      root.removeAttribute("data-repmark-keyboard");
+    };
+  },[]);
+
   async function logout() {
     if (user) {
       try {

@@ -297,3 +297,10 @@
   .gym-nutrition-layout:has(.gym-nutrition-plan) .gym-nutrition-plan { grid-area: plan; }
   .gym-nutrition-layout:has(.gym-nutrition-plan) .gym-nutrition-meals { grid-area: prefs; }
 }
+
+@media (max-width: 767px) and (pointer: coarse) {
+  [data-repmark-keyboard] .gym-mobile-nav { display: none; }
+  .gym-app:has(input:focus,textarea:focus) .gym-workout-save { position: static; }
+  [data-repmark-keyboard] .gym-coach-composer { bottom: 0; }
+  .gym-set-editor, .gym-workout-save { scroll-margin-block-end: 6rem; }
+}
