@@ -332,7 +332,7 @@ try{
       await a.getByRole("option",{name:"Bench press",exact:true}).click();
       await button(a,"Show previous sets").click();
       await button(a,"Copy these sets").click();
-      await button(a,"Start set").click();
+      await button(a,"Time this set").click();
       await button(a,"Pause workout").click();
       await button(a,"Resume workout").click();
       await a.getByRole("button",{name:/^Done ·/}).click();
@@ -340,6 +340,7 @@ try{
       await button(a,"Finish workout").click();
       await until(a,s=>s?.draft===null && s.entries.length===2);
       console.log("PASS previous-set copy, timing, pause/resume and next workout save");
+      await a.getByText("Tools",{exact:true}).click();
       const report=await Promise.all([
         a.waitForEvent("download"),
         button(a,"Export workout history").click(),
@@ -353,6 +354,7 @@ try{
       console.log("PASS versioned workout export contains saved workouts and timing");
 
       await c.route("**/api/workouts?page=*",r=>r.abort("internetdisconnected"));
+      if(!await button(a,"Export workout history").isVisible())await a.locator("summary").filter({hasText:/^Tools$/}).click();
       const [download]=await Promise.all([a.waitForEvent("download"),button(a,"Export workout history").click()]);
       const local=JSON.parse(await readFile(await download.path(),"utf8"));
       assert.equal(local.scope,"device-only");assert.equal(local.workouts.length,2);

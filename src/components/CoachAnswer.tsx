@@ -16,6 +16,14 @@ export default function CoachAnswer({ content, streaming, saved, onSave }: {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
+  const [copied,setCopied]=useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(article.current?.innerText ?? content);
+      setError("");setCopied(true);
+    } catch {setError("Could not copy. Select the response text to copy it manually.");}
+  }
+
   async function download() {
     if (!article.current || exporting) return;
     setExporting(true); setError("");
@@ -33,6 +41,7 @@ export default function CoachAnswer({ content, streaming, saved, onSave }: {
     </article>
     {!streaming && <div className="gym-coach-actions">
       <button type="button" className="gym-primary" onClick={download} disabled={exporting} aria-busy={exporting}>{exporting ? "Exporting…" : "↓ Download PDF"}</button>
+      <button type="button" className="gym-secondary" onClick={copy}>{copied?"Copied":"Copy response"}</button>
       <button type="button" className="gym-secondary" onClick={onSave} disabled={saved}>{saved ? "Saved ✓" : "Save response"}</button>
     </div>}
     {error && <p className="gym-error mt-3" role="alert">{error}</p>}

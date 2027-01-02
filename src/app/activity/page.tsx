@@ -107,7 +107,7 @@ function Activity({ userId }: { userId: string }) {
   function editRecord(record: ActivityRecord) {
     setManual(record);
     requestAnimationFrame(() =>
-      document.getElementById("walk-editor")?.scrollIntoView({ behavior: "smooth" }),
+      document.getElementById("walk-editor")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth" }),
     );
   }
   async function finish() {
@@ -255,6 +255,7 @@ function Activity({ userId }: { userId: string }) {
             Record an activity or revisit a saved route.
           </p>
         </div>
+        {draft && !manual && <button className="gym-primary" onClick={()=>{requestAnimationFrame(()=>document.getElementById("live-walk")?.focus());}}>Return to recording</button>}
         <button type="button" className="gym-secondary" onClick={exportActivity}>
           Export activity
         </button>
@@ -297,7 +298,7 @@ function Activity({ userId }: { userId: string }) {
         <div className="flex flex-wrap gap-2 py-2">{sports.filter(s=>s.toLowerCase().includes(search.toLowerCase())).map(s=><button key={s} className="gym-secondary" onClick={()=>setPreview(s)}>{s}</button>)}</div></details>
         <button className="gym-secondary" onClick={()=>editRecord(initialRecord(date))}>Log manually</button>
       </section>}
-      {(preview || draft) && !manual && <section id="live-walk" className="gym-card space-y-4 scroll-mt-24">
+      {(preview || draft) && !manual && <section id="live-walk" tabIndex={-1} className="gym-card space-y-4 scroll-mt-24">
         <h2>{draft?.sport ?? preview ?? "Walk"}</h2>
         <p className="gym-subtitle">
           {recorder.native
